@@ -1,0 +1,184 @@
+const argon2 = require('argon2');
+const { randomBytes } = require('node:crypto');
+const prisma = require('../config/prisma');
+const { sendOtp, verifyOtp, normalizeEmail } = require('../utils/email');
+const { createSession, rotateSession, verifyToken, revokeSession } = require('../utils/tokens');
+const { setAuthCookies, clearAuthCookies } = require('../utils/authCookies');
+
+const publicUserFields = {
+  id: true,
+  firstName: true,
+  lastName: true,
+  email: true,
+  isEmailVerified: true,
+  createdAt: true,
+  updatedAt: true,
+};
+
+function requestError(message, statusCode) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
+function requestBody(req) {
+  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+    throw requestError('A JSON request body is required', 400);
+  }
+  return req.body;
+}
+
+function validateName(value, field) {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > 100) {
+    throw requestError(`${field} must contain between 1 and 100 characters`, 400);
+  }
+  return value.trim();
+}
+
+async function sendSignupOtp(req, res, next) {
+  try {
+    const email = normalizeEmail(requestBody(req).email);
+    const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (existing) {
+      throw requestError('An account with this email already exists', 409);
+    }
+
+    const { expiresIn } = await sendOtp(email);
+    return res.status(202).json({ message: 'Verification code sent', expiresIn });
+  } catch (error) {
+    if (error.statusCode === 429 && error.retryAfter) {
+      res.set('Retry-After', String(error.retryAfter));
+    }
+    return next(error);
+  }
+}
+
+async function signup(req, res, next) {
+  try {
+    const body = requestBody(req);
+    const firstName = validateName(body.firstName, 'firstName');
+    const lastName = validateName(body.lastName, 'lastName');
+    const email = normalizeEmail(body.email);
+    const { password, otp } = body;
+
+    // Password signup requires a password even though Google accounts may omit it.
+    if (typeof password !== 'string' || password.length < 15 || password.length > 128) {
+      throw requestError('Password must contain between 15 and 128 characters', 400);
+    }
+    if (typeof otp !== 'string' || !/^\d{6}$/.test(otp)) {
+      throw requestError('A six-digit verification code is required', 400);
+    }
+
+    const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (existing) {
+      throw requestError('An account with this email already exists', 409);
+    }
+
+    if (!await verifyOtp(email, otp)) {
+      throw requestError('Verification code is invalid or expired', 400);
+    }
+
+    const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
+    const user = await prisma.user.create({
+      data: { firstName, lastName, email, passwordHash, isEmailVerified: true },
+      select: publicUserFields,
+    });
+
+    return res.status(201).json({ message: 'Account created successfully', user });
+  } catch (error) {
+    // The database constraint also handles requests racing to register an email.
+    if (error.code === 'P2002') {
+      return next(requestError('An account with this email already exists', 409));
+    }
+    return next(error);
+  }
+}
+
+let dummyPasswordHash;
+
+async function login(req, res, next) {
+  try {
+    const body = requestBody(req);
+    const email = normalizeEmail(body.email);
+    const { password } = body;
+    if (typeof password !== 'string' || !password || password.length > 128) {
+      throw requestError('A password of at most 128 characters is required', 400);
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { email }, select: { ...publicUserFields, passwordHash: true },
+    });
+    // Missing users and future Google-only accounts follow the same password check.
+    if (!user?.passwordHash && !dummyPasswordHash) {
+      dummyPasswordHash = argon2.hash(randomBytes(32).toString('hex'), { type: argon2.argon2id });
+    }
+    const hash = user?.passwordHash || await dummyPasswordHash;
+    const passwordMatches = await argon2.verify(hash, password);
+    if (!user?.passwordHash || !passwordMatches) {
+      throw requestError('Invalid email or password', 401);
+    }
+    if (!user.isEmailVerified) {
+      throw requestError('Verify your email before logging in', 403);
+    }
+
+    const tokens = await createSession(user.id);
+    setAuthCookies(res, tokens);
+    const { passwordHash, ...publicUser } = user;
+    return res.status(200).json({ message: 'Logged in successfully', user: publicUser });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function refresh(req, res, next) {
+  try {
+    const token = req.cookies?.refreshToken;
+    const claims = verifyToken(token, 'refresh');
+    const user = await prisma.user.findUnique({ where: { id: claims.sub }, select: publicUserFields });
+    if (!user || !user.isEmailVerified) {
+      await revokeSession(claims.sid);
+      throw requestError('Session is no longer valid. Please log in again', 401);
+    }
+
+    const tokens = await rotateSession(token);
+    setAuthCookies(res, tokens);
+    return res.status(200).json({ message: 'Tokens refreshed successfully' });
+  } catch (error) {
+    if (error.statusCode === 401) clearAuthCookies(res);
+    return next(error);
+  }
+}
+
+async function logout(req, res, next) {
+  try {
+    let claims;
+    for (const type of ['refresh', 'access']) {
+      try {
+        claims = verifyToken(req.cookies?.[`${type}Token`], type);
+        break;
+      } catch (error) {
+        if (error.statusCode !== 401) throw error;
+      }
+    }
+    if (claims) await revokeSession(claims.sid);
+    clearAuthCookies(res);
+    return res.status(200).json({ message: 'Logged out successfully' });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function me(req, res, next) {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.auth.userId }, select: publicUserFields });
+    if (!user || !user.isEmailVerified) {
+      await revokeSession(req.auth.sessionId);
+      clearAuthCookies(res);
+      throw requestError('Session is no longer valid. Please log in again', 401);
+    }
+    res.set('Cache-Control', 'no-store');
+    return res.status(200).json({ user });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+module.exports = { sendSignupOtp, signup, login, refresh, logout, me };

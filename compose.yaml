@@ -1,0 +1,58 @@
+name: irctc
+
+services:
+  redis:
+    image: redis/redis-stack:latest
+    restart: unless-stopped
+    environment:
+      REDIS_ARGS: "--appendonly yes --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the root .env}"
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the root .env}
+    ports:
+      - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${REDIS_PORT:-6379}:6379"
+      - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${REDISINSIGHT_PORT:-8001}:8001"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-irctc_users}
+      POSTGRES_USER: ${POSTGRES_USER:-irctc_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
+    ports:
+      - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  pgadmin:
+    image: dpage/pgadmin4:9.18
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:?Set PGADMIN_DEFAULT_EMAIL in the root .env}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:?Set PGADMIN_DEFAULT_PASSWORD in the root .env}
+      PGADMIN_DISABLE_POSTFIX: "1"
+    ports:
+      - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${PGADMIN_PORT:-8081}:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  redis_data:
+  postgres_data:
+  pgadmin_data:

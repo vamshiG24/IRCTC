@@ -1,0 +1,18 @@
+const express = require('express');
+const { sendSignupOtp, signup, login, refresh, logout, me } = require('../controllers/auth.controller');
+const createAuthRateLimiter = require('../middleware/authRateLimit');
+const requireAuth = require('../middleware/requireAuth');
+const trustedOrigin = require('../middleware/trustedOrigin');
+
+const router = express.Router();
+
+router.use(trustedOrigin);
+
+router.post('/signup/otp', createAuthRateLimiter('signup-otp', 10), sendSignupOtp);
+router.post('/signup', createAuthRateLimiter('signup', 20), signup);
+router.post('/login', createAuthRateLimiter('login', 20), login);
+router.post('/refresh', createAuthRateLimiter('refresh', 60), refresh);
+router.post('/logout', createAuthRateLimiter('logout', 60), logout);
+router.get('/me', requireAuth, me);
+
+module.exports = router;
