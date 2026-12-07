@@ -184,4 +184,40 @@ await fetch('http://localhost:3001/api/v1/auth/login', {
 
 Run `npm run test:login` for cookie/token integration tests, or `npm test` for all signup, OTP, and login tests. Tests use temporary database users and Redis sessions and clean up their own data; SMTP is mocked where used. Token and cookie APIs follow the [jsonwebtoken documentation](https://github.com/auth0/node-jsonwebtoken) and [Express cookie API](https://expressjs.com/en/5x/api.html#res.cookie).
 
+## Google Identity Services sign-in
+
+This integration uses the GIS Sign in with Google JavaScript button and a backend ID-token verification endpoint. Google's official `google-auth-library` checks the signature, issuer, expiry, and configured client audience. A five-minute, one-use Redis challenge and HTTP-only browser cookie bind the ID token's nonce to the browser. Only successfully verified credentials can create an account or issue the application's existing access/refresh cookies. Google account identity is stored in the optional unique `User.googleId` field using Google's stable `sub` value. The `add_google_identity` migration has been applied locally.
+
+Set up a Web application OAuth client in Google Cloud / Google Auth Platform, following the [official GIS setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid). Configure branding and the audience; if using External/Testing, add the Google accounts you will test with. For the included backend-hosted test page, add these Authorized JavaScript origins:
+
+```text
+http://localhost
+http://localhost:3001
+```
+
+If a future frontend runs on `http://localhost:5173`, add that origin too. This implementation uses the GIS popup JavaScript callback and sends the credential using fetch. It requires `GOOGLE_CLIENT_ID`; no authorization-code redirect URI or Google client secret is used for this flow. The Gmail App Password used for OTP email sending is separate.
+
+Add your web client ID to `backend/userservice/.env`:
+
+```dotenv
+GOOGLE_CLIENT_ID=your_web_client_id.apps.googleusercontent.com
+```
+
+Start the infrastructure with `docker compose up -d`, run `npm run dev` in `backend/userservice`, and open <http://localhost:3001/auth/google-test>. The development-only page loads the official GIS SDK, fetches a challenge, initializes the button with its nonce, and submits the ID token as `credential`. It provides one Continue with Google button, email/password sign-in, missing-name completion for new users, checking `/me`, and logout. Google tokens are kept in page memory only. The page and assets are not served when `NODE_ENV=production`.
+
+| Method | Route under `/api/v1/auth` | Purpose |
+| --- | --- | --- |
+| GET | `/google/challenge` | Return the public client ID and nonce; set the challenge cookie |
+| POST | `/google` | Verify `{ "credential": "<Google ID token>" }`, match an existing account or create one, and sign in |
+
+The frontend must pass `credentials: 'include'` to both the challenge request and credential submission. Pass the returned nonce to `google.accounts.id.initialize`, then send its callback's `response.credential` to the backend. Direct GIS form/redirect posts using `g_csrf_token` are not this integration's input flow; our callback-based flow requires its own browser challenge cookie and nonce. The backend never trusts a submitted email, Google ID, or verification flag in place of Google's verified token. See [Google's server verification guide](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
+
+New Google-only users receive `passwordHash: null`. Gmail and verified Google Workspace identities can create verified accounts directly. If the verified Google email matches an existing verified account with no Google identity, the same endpoint attaches `googleId` and signs in to that account. The user ID, profile names, and password hash are preserved; both sign-in methods continue to work. The endpoint returns `201` for a new account and `200` for an existing account. Missing or overlong Google names on a new account return `422`; the same unconsumed challenge can be retried with valid `firstName` and `lastName`. Returning users are found by `googleId`; their local email is not overwritten automatically when Google's email changes.
+
+Automatic matching requires a verified Google email for which Google is authoritative: Gmail, or a Google Workspace identity with the signed `hd` claim. A non-Google-hosted address cannot automatically create or attach an identity even when `email_verified` is true; use email/password signup and sign-in for those addresses. Existing unverified local accounts return `403`, and an email already bound to a different Google identity returns `409`. Conditional updates and database unique indexes protect simultaneous sign-ins. The separate `/google/link` and `/google/link/challenge` routes and link mode have been removed. Browser and Postman cookie jars are separate; use the page's Check /me button to verify the browser session.
+
+Google challenge requests allow 30 requests per IP per 15 minutes, and Google sign-in allows 20. Challenges are consumed atomically, and a new challenge invalidates the previous challenge cookie's record. Complete one Google flow at a time per browser.
+
+Run `npm run test:google` for Google integration tests, or `npm test` for the full suite. Google certificate retrieval is replaced with local RSA public keys in tests; Google's SDK performs real signature, issuer, audience, and expiry validation on locally signed test tokens. Tests use only temporary database users and Redis state. Live Google sign-in requires your configured client ID and a browser interaction.
+
 

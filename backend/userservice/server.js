@@ -30,6 +30,10 @@ app.get('/health', (req, res) => {
 
 app.use('/api/v1/auth', authRoutes);
 
+if (config.nodeEnv !== 'production') {
+  app.use('/auth/google-test', require('./routes/googleTest.route'));
+}
+
 app.use(errorHandler);
 
 function handleStartupError(error) {

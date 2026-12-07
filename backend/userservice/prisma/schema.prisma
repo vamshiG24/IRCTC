@@ -12,6 +12,7 @@ model User {
   firstName       String   @db.VarChar(100)
   lastName        String   @db.VarChar(100)
   email           String   @unique @db.VarChar(254)
+  googleId        String?  @unique @db.VarChar(255)
   passwordHash    String?
   isEmailVerified Boolean  @default(false)
   createdAt       DateTime @default(now()) @db.Timestamptz(3)

@@ -23,5 +23,6 @@ module.exports = {
   refreshTokenSecret: process.env.REFRESH_TOKEN_SECRET,
   frontendOrigin: process.env.FRONTEND_ORIGIN || 'http://localhost:5173',
   apiOrigin: process.env.API_ORIGIN || `http://localhost:${port}`,
+  googleClientId: process.env.GOOGLE_CLIENT_ID,
 };
 

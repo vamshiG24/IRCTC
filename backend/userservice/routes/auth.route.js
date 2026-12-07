@@ -3,6 +3,7 @@ const { sendSignupOtp, signup, login, refresh, logout, me } = require('../contro
 const createAuthRateLimiter = require('../middleware/authRateLimit');
 const requireAuth = require('../middleware/requireAuth');
 const trustedOrigin = require('../middleware/trustedOrigin');
+const { googleChallenge, googleLogin } = require('../controllers/google.controller');
 
 const router = express.Router();
 
@@ -14,5 +15,7 @@ router.post('/login', createAuthRateLimiter('login', 20), login);
 router.post('/refresh', createAuthRateLimiter('refresh', 60), refresh);
 router.post('/logout', createAuthRateLimiter('logout', 60), logout);
 router.get('/me', requireAuth, me);
+router.get('/google/challenge', createAuthRateLimiter('google-challenge', 30), googleChallenge);
+router.post('/google', createAuthRateLimiter('google-login', 20), googleLogin);
 
 module.exports = router;
