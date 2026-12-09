@@ -74,10 +74,12 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
   after(async () => {
     googleClient.getFederatedSignonCertsAsync = originalCertificates;
     if (server) await new Promise((resolve) => server.close(resolve));
+    const users = await prisma.user.findMany({ where: { email: { in: [...emails] } }, select: { id: true } });
     if (emails.size) await prisma.user.deleteMany({ where: { email: { in: [...emails] } } });
     const keys = [
       ...[...challengeIds].map((id) => `userservice:google-challenge:${id}`),
       ...[...sessionIds].map((id) => `userservice:session:${id}`),
+      ...users.map((user) => `userservice:profile:${user.id}`),
     ];
     if (redisClient.isReady && keys.length) await redisClient.del(keys);
     await prisma.$disconnect();
@@ -171,7 +173,13 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     const stored = await prisma.user.findUnique({ where: { googleId: profile.sub } });
     assert.equal(stored.passwordHash, null);
     assert.equal(stored.firstName, profile.given_name);
+    const events = await prisma.notificationOutbox.findMany({ where: { userId: stored.id } });
+    assert.equal(events.length, 1);
+    assert.equal(events[0].payload.type, 'user.welcome.requested');
     assert.ok(response.cookies.accessToken && response.cookies.refreshToken);
+    assert.deepEqual(JSON.parse(await redisClient.get(`userservice:profile:${stored.id}`)), response.body.user);
+    const profileTtl = await redisClient.ttl(`userservice:profile:${stored.id}`);
+    assert.ok(profileTtl > 43190 && profileTtl <= 43200);
     assert.equal((await request('/me', { method: 'GET', cookies: response.cookies })).status, 200);
     const rotated = await request('/refresh', { cookies: response.cookies });
     assert.equal(rotated.status, 200);
@@ -188,6 +196,7 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     assert.equal(second.body.user.id, first.body.user.id);
     assert.equal(second.body.user.email, first.body.user.email);
     assert.equal(await prisma.user.count({ where: { googleId: profile.sub } }), 1);
+    assert.equal(await prisma.notificationOutbox.count({ where: { userId: first.body.user.id } }), 1);
   });
 
   it('rejects forged signatures, wrong audiences, wrong issuers, and expired ID tokens', async () => {
@@ -254,6 +263,7 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     const stored = await prisma.user.findUnique({ where: { id: existing.id } });
     assert.equal(stored.googleId, profile.sub);
     assert.equal(stored.passwordHash, passwordHash);
+    assert.equal(await prisma.notificationOutbox.count({ where: { userId: existing.id } }), 0);
     assert.equal(await prisma.user.count({ where: { email: profile.email } }), 1);
     assert.ok(response.cookies.accessToken && response.cookies.refreshToken);
     assert.equal((await request('/me', { method: 'GET', cookies: response.cookies })).body.user.id, existing.id);

@@ -5,13 +5,20 @@ const cookieParser = require('cookie-parser');
 const config = require('./config');
 const { corsOptions } = require('./config/cors');
 const logger = require('./config/logger');
-const { connectRedis } = require('./config/redis');
+const { connectRedis, redisClient } = require('./config/redis');
+const { connectKafka, disconnectKafka } = require('./config/kafka');
+const { startWelcomePublisher } = require('./events/welcomeOutbox');
+const prisma = require('./config/prisma');
+const { encryptionKey } = require('../shared/notifications');
 const reqLogger = require('./middleware/reqLogger');
 const errorHandler = require('./middleware/errorHandler');
 const authRoutes = require('./routes/auth.route');
 
 const app = express();
 const port = config.port;
+let server;
+let stopWelcomePublisher;
+let stopping = false;
 
 app.use(reqLogger);
 app.use(helmet());
@@ -42,11 +49,14 @@ function handleStartupError(error) {
 }
 
 async function startServer() {
+  encryptionKey(config.notificationEncryptionKey);
   await connectRedis();
+  await connectKafka();
 
-  const server = app.listen(port);
+  server = app.listen(port);
 
   server.on('listening', () => {
+    stopWelcomePublisher = startWelcomePublisher();
     logger.info(`User service running at http://localhost:${port}`);
   });
 
@@ -54,6 +64,20 @@ async function startServer() {
 }
 
 startServer().catch(handleStartupError);
+
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  if (server?.listening) await new Promise((resolve) => server.close(resolve));
+  if (stopWelcomePublisher) await stopWelcomePublisher();
+  await disconnectKafka();
+  await prisma.$disconnect();
+  if (redisClient.isOpen) await redisClient.close();
+}
+
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+  shutdown().catch(() => { logger.error('User service shutdown failed'); process.exitCode = 1; });
+});
 
 
 

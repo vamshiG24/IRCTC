@@ -64,7 +64,10 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     const user = await prisma.user.create({
       data: { firstName: 'Login', lastName: 'Test', email, passwordHash, isEmailVerified: true, ...extra },
     });
-    t.after(async () => { await prisma.user.deleteMany({ where: { id: user.id } }); });
+    t.after(async () => {
+      await prisma.user.deleteMany({ where: { id: user.id } });
+      await redisClient.del(`userservice:profile:${user.id}`);
+    });
     return user;
   }
 
@@ -137,6 +140,12 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     assert.equal(JSON.stringify(stored).includes(response.cookies.refreshToken), false);
     const ttl = await redisClient.ttl(`userservice:session:${access.sid}`);
     assert.ok(ttl > 0 && ttl <= 604800);
+    const profile = JSON.parse(await redisClient.get(`userservice:profile:${user.id}`));
+    assert.deepEqual(profile, response.body.user);
+    assert.equal('passwordHash' in profile, false);
+    assert.equal('refreshHash' in profile, false);
+    const profileTtl = await redisClient.ttl(`userservice:profile:${user.id}`);
+    assert.ok(profileTtl > 43190 && profileTtl <= 43200);
   });
 
   it('returns the same generic error for wrong passwords, missing users, and Google-only accounts', async (t) => {
@@ -172,6 +181,116 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     assert.equal(response.body.user.id, user.id);
     assert.equal('passwordHash' in response.body.user, false);
     assert.equal(response.headers.get('cache-control'), 'no-store');
+  });
+
+  it('serves a cached profile without querying PostgreSQL or extending its TTL', async (t) => {
+    const user = await account(t);
+    const session = await signIn(user);
+    await redisClient.expire(`userservice:profile:${user.id}`, 60);
+    const originalFind = prisma.user.findUnique;
+    prisma.user.findUnique = async () => { throw new Error('Profile cache hit should not query PostgreSQL'); };
+    let response;
+    try { response = await request('/me', { method: 'GET', cookies: session.cookies }); }
+    finally { prisma.user.findUnique = originalFind; }
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.user, session.body.user);
+    assert.ok(await redisClient.ttl(`userservice:profile:${user.id}`) <= 60);
+  });
+
+  it('reloads an expired cache from PostgreSQL once and caches the fresh profile', async (t) => {
+    const user = await account(t);
+    const session = await signIn(user);
+    await prisma.user.update({ where: { id: user.id }, data: { firstName: 'Updated' } });
+    await redisClient.expire(`userservice:profile:${user.id}`, 0);
+    const originalFind = prisma.user.findUnique;
+    let reads = 0;
+    prisma.user.findUnique = async (...args) => { reads += 1; return originalFind.apply(prisma.user, args); };
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const response = await request('/me', { method: 'GET', cookies: session.cookies });
+        assert.equal(response.status, 200);
+        assert.equal(response.body.user.firstName, 'Updated');
+      }
+    } finally { prisma.user.findUnique = originalFind; }
+    assert.equal(reads, 1);
+    assert.equal(JSON.parse(await redisClient.get(`userservice:profile:${user.id}`)).firstName, 'Updated');
+  });
+
+  it('recovers from malformed or mismatched cached profiles', async (t) => {
+    const user = await account(t);
+    const session = await signIn(user);
+    for (const value of ['{invalid JSON', JSON.stringify({ ...session.body.user, id: randomUUID() }), JSON.stringify({ ...session.body.user, isEmailVerified: false })]) {
+      await redisClient.set(`userservice:profile:${user.id}`, value, { EX: 300 });
+      const response = await request('/me', { method: 'GET', cookies: session.cookies });
+      assert.equal(response.status, 200);
+      assert.deepEqual(response.body.user, session.body.user);
+    }
+  });
+
+  it('excludes unexpected sensitive fields from a cached profile response', async (t) => {
+    const user = await account(t);
+    const session = await signIn(user);
+    await redisClient.set(`userservice:profile:${user.id}`, JSON.stringify({
+      ...session.body.user, passwordHash: 'private-hash', googleId: 'private-identity', refreshToken: 'private-token',
+    }), { EX: 300 });
+    const response = await request('/me', { method: 'GET', cookies: session.cookies });
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.user, session.body.user);
+  });
+
+  it('allows login when only the profile cache write fails', async (t) => {
+    const user = await account(t);
+    const originalSet = redisClient.set;
+    redisClient.set = async (key, ...args) => {
+      if (key === `userservice:profile:${user.id}`) throw new Error('Cache write failed');
+      return originalSet.call(redisClient, key, ...args);
+    };
+    let session;
+    try { session = await signIn(user); }
+    finally { redisClient.set = originalSet; }
+    assert.ok(session.cookies.accessToken);
+    assert.equal((await request('/me', { method: 'GET', cookies: session.cookies })).status, 200);
+  });
+
+  it('falls back to PostgreSQL when only the profile cache read fails', async (t) => {
+    const user = await account(t);
+    const session = await signIn(user);
+    const originalGet = redisClient.get;
+    redisClient.get = async (key, ...args) => {
+      if (key === `userservice:profile:${user.id}`) throw new Error('Cache read failed');
+      return originalGet.call(redisClient, key, ...args);
+    };
+    let response;
+    try { response = await request('/me', { method: 'GET', cookies: session.cookies }); }
+    finally { redisClient.get = originalGet; }
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.user, session.body.user);
+  });
+
+  it('refreshes the profile cache from the database when tokens are refreshed', async (t) => {
+    const user = await account(t);
+    const session = await signIn(user);
+    await prisma.user.update({ where: { id: user.id }, data: { firstName: 'Fresh' } });
+    const refreshed = await request('/refresh', { cookies: session.cookies });
+    assert.equal(refreshed.status, 200);
+    const response = await request('/me', { method: 'GET', cookies: refreshed.cookies });
+    assert.equal(response.status, 200);
+    assert.equal(response.body.user.firstName, 'Fresh');
+  });
+
+  it('rejects deleted or unverified users when their profile cache expires', async (t) => {
+    for (const remove of [true, false]) {
+      const user = await account(t);
+      const session = await signIn(user);
+      if (remove) await prisma.user.delete({ where: { id: user.id } });
+      else await prisma.user.update({ where: { id: user.id }, data: { isEmailVerified: false } });
+      await redisClient.expire(`userservice:profile:${user.id}`, 0);
+      const response = await request('/me', { method: 'GET', cookies: session.cookies });
+      assert.equal(response.status, 401);
+      assert.equal(response.cookies.accessToken, '');
+      assert.equal(await redisClient.exists(`userservice:profile:${user.id}`), 0);
+      assert.equal((await request('/refresh', { cookies: session.cookies })).status, 401);
+    }
   });
 
   it('rejects missing, malformed, and wrong-type access tokens', async (t) => {
@@ -234,6 +353,7 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     const current = await request('/refresh', { cookies: original.cookies });
     assert.equal(current.status, 200);
     assert.equal((await request('/refresh', { cookies: original.cookies })).status, 401);
+
     assert.equal((await request('/me', { method: 'GET', cookies: current.cookies })).status, 401);
     assert.equal((await request('/refresh', { cookies: current.cookies })).status, 401);
   });
@@ -257,6 +377,7 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     assert.equal(response.status, 200);
     assert.equal(response.cookies.accessToken, '');
     assert.equal(response.cookies.refreshToken, '');
+    assert.equal(await redisClient.exists(`userservice:profile:${user.id}`), 0);
     assert.match(response.rawCookies.find((line) => line.startsWith('refreshToken=')), /Path=\/api\/v1\/auth(?:;|$)/);
     assert.equal((await request('/me', { method: 'GET', cookies: original.cookies })).status, 401);
     assert.equal((await request('/refresh', { cookies: original.cookies })).status, 401);
@@ -277,6 +398,7 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     const original = await signIn(deleted);
     await prisma.user.delete({ where: { id: deleted.id } });
     assert.equal((await request('/refresh', { cookies: original.cookies })).status, 401);
+    assert.equal(await redisClient.exists(`userservice:profile:${deleted.id}`), 0);
 
     const user = await account(t);
     const session = await signIn(user);

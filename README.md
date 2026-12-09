@@ -5,6 +5,8 @@ Railway reservation project using JavaScript and Node.js for the backend.
 - `frontend/`: placeholder for the frontend.
 - `backend/`: contains independent microservices. Each service owns its Node.js package and dependencies.
 - `backend/userservice/`: Express server with Helmet and cookie-parser.
+- `backend/notificationservice/`: Kafka consumer that sends OTP and welcome emails using Gmail/Nodemailer.
+- `backend/shared/`: versioned notification contract and OTP encryption helpers; no shared database access.
 
 ## Local infrastructure
 
@@ -21,7 +23,7 @@ docker compose up -d
 docker compose ps
 ```
 
-The root `.env` supplies Docker Compose settings. `backend/userservice/.env` supplies the Node.js service settings. Both files are ignored by Git. The bind address and host ports are configurable; the template binds to the local computer only. Start the Node.js service separately.
+The root `.env` supplies Docker Compose settings. Each Node.js service has its own `.env`; all real environment files are ignored by Git. The bind address and host ports are configurable; the template binds to the local computer only. Start both Node.js services separately in their own terminals.
 
 Keep the Compose project name `irctc` stable. Compose uses it to identify this project's containers and named volumes. Renaming it creates a separate stack and data volumes; an older running stack can then occupy the same published ports. Run `docker compose` commands from this project root to manage the existing stack.
 
@@ -30,7 +32,9 @@ Keep the Compose project name `irctc` stable. Compose uses it to identify this p
 | Redis Stack | `localhost:6379` | `redis_data` |
 | RedisInsight (bundled in Redis Stack) | <http://localhost:8001> | Runs in the Redis container |
 | PostgreSQL | `localhost:5432` | `postgres_data` |
-| pgAdmin | <http://localhost:5050> | `pgadmin_data` |
+| pgAdmin | <http://localhost:8081> | `pgadmin_data` |
+| Kafka broker | `localhost:9092` | `kafka_data` |
+| Kafka UI (Kafbat) | <http://localhost:8082> | Reads the Kafka broker |
 
 Set these values in `backend/userservice/.env`, substituting the Redis and PostgreSQL passwords chosen in the root `.env`:
 
@@ -75,7 +79,7 @@ The user service loads `backend/userservice/.env` through `config/index.js`. Cop
 
 `config/redis.js` exports `redisClient` and `connectRedis()`. Set `REDIS_URL` in the service `.env` to a reachable Redis server. The address is read only from the environment, with no hardcoded fallback. `.env` is excluded from Git. Importing the module does not open a connection. Call and await `connectRedis()` before using the client, and handle connection failures. Connection attempts time out after five seconds; automatic reconnection is disabled, and the caller can explicitly retry. Close the client with `await redisClient.close()` when finished.
 
-The HTTP server waits for Redis to connect during startup. The terminal logs `Redis connection successful`, followed by `User service running at http://localhost:<PORT>`. If Redis cannot connect, startup logs an error and exits. A Redis server must be provided separately.
+The HTTP server waits for Redis and Kafka during startup. The terminal logs `Redis connection successful`, `Kafka producer connected`, and `User service running at http://localhost:<PORT>`. If a dependency cannot connect, startup logs an error and exits. The same process polls the welcome outbox while it runs and closes Redis, Kafka, and Prisma connections on shutdown.
 
 `config/prisma.js` exports a PostgreSQL Prisma Client singleton. Set `DATABASE_URL` in the service `.env`, using `.env.example` as a template. The client is cached on `globalThis` so repeated imports and module reloads share one client and connection pool per process. Import it with `const prisma = require('./config/prisma')`; Prisma connects when first used. Do not disconnect it after each request. Use `await prisma.$disconnect()` during application shutdown or at the end of a standalone script.
 
@@ -89,7 +93,7 @@ This JavaScript/CommonJS service uses the supported `prisma-client-js` generator
 
 `backend/userservice/utils/email.js` exports `sendOtp(email)` and `verifyOtp(email, otp)` for signup verification, plus the shared `normalizeEmail(email)` helper. The signup controller calls these helpers from the authentication routes below.
 
-Emails are sent through Gmail SMTP with Nodemailer. Set `GMAIL_USER` to your Gmail address, `GMAIL_APP_PASSWORD` to a Google App Password, and optionally `EMAIL_FROM_NAME` in `backend/userservice/.env`. Enable Google 2-Step Verification and create an [App Password](https://support.google.com/accounts/answer/185833) named `IRCTC`; use that generated password for SMTP. Some Google accounts restrict App Password availability. Spaces in a copied App Password are removed by the config loader.
+The user service queues encrypted OTP email requests in Kafka; `backend/notificationservice` sends them through Gmail SMTP with Nodemailer. Set `GMAIL_USER`, `GMAIL_APP_PASSWORD`, and optionally `EMAIL_FROM_NAME` in `backend/notificationservice/.env`. These credentials are no longer needed in userservice. Enable Google 2-Step Verification and create an [App Password](https://support.google.com/accounts/answer/185833) named `IRCTC`; use that generated password for SMTP. Some Google accounts restrict App Password availability. Spaces in a copied App Password are removed by the notification config loader.
 
 ```dotenv
 GMAIL_USER=your-address@gmail.com
@@ -97,22 +101,22 @@ GMAIL_APP_PASSWORD=your_google_app_password
 EMAIL_FROM_NAME=IRCTC Demo
 ```
 
-Nodemon watches `.env` as well as application files and reloads the server when they change. Restart `npm run dev` after changing `nodemon.json` so the watcher reads its new settings. When running with `npm start`, restart manually after environment changes. `config/mailer.js` exports the shared Nodemailer transporter with connection and socket timeouts. It sends from the authenticated Gmail address. Gmail SMTP is suitable for this learning project and subject to Google's sending limits and login checks; see the [Nodemailer Gmail guide](https://nodemailer.com/guides/using-gmail).
+Nodemon watches `.env` and application files in each service. Restart `npm run dev` after changing `nodemon.json`; `npm start` requires manual restarts after configuration changes. `notificationservice/config/mailer.js` exports its Nodemailer transporter with connection and socket timeouts. It sends from the authenticated Gmail address. Gmail SMTP remains subject to Google's sending limits; see the [Nodemailer Gmail guide](https://nodemailer.com/guides/using-gmail).
 
 `OTP_SECRET` is a separate server secret used to protect stored OTP digests; generate at least 32 random characters and share it between instances of this service. Local setup includes a generated secret in the ignored service `.env`.
 
 ```javascript
 const { sendOtp, verifyOtp } = require('./utils/email');
 
-await sendOtp(email); // Resolves to { expiresIn: 300 }; never returns the code.
+await sendOtp(email); // Kafka acknowledges the request; resolves to { expiresIn: 300 }.
 const verified = await verifyOtp(email, otp); // OTP must be a six-digit string.
 ```
 
-Codes expire after five minutes. Redis stores an HMAC digest instead of the plaintext code. A correct verification consumes the code atomically, and five wrong attempts invalidate it. Sending again requires a 60-second cooldown. Invalid, expired, consumed, and locked codes return `false`. Bad email input throws a `400` error; sending too soon throws `429` with `retryAfter`; missing configuration throws `503`; failed SMTP delivery throws `502` and clears that request's reserved code. SMTP acceptance does not guarantee inbox delivery.
+Codes expire five minutes after the request, including time spent waiting in Kafka. Redis stores an HMAC digest; the broker stores the OTP encrypted with AES-256-GCM. A correct verification consumes the code atomically, and five wrong attempts invalidate it. Sending again requires a 60-second cooldown. Invalid, expired, consumed, and locked codes return `false`. Bad email input throws `400`; sending too soon throws `429` with `retryAfter`; missing configuration or Kafka publication failure returns `503`. A publication failure clears only that issuance's OTP and cooldown. A `202` response means queued, and SMTP failure happens asynchronously in the notification service. The worker skips expired codes. SMTP acceptance does not guarantee inbox delivery.
 
 The signup controller checks `verifyOtp()` before creating the account in its server-side flow. A separate successful verification response is not a reusable proof of verification for another request.
 
-Run `npm run test:otp` from `backend/userservice` with Redis available. The integration tests use unique temporary Redis keys, clean them up, and mock Nodemailer's `sendMail()` so no real emails are sent.
+Run `npm run test:otp` from `backend/userservice` with Redis available. These tests capture Kafka publication and clean up unique temporary Redis keys; they never send real emails.
 
 ## Signup API
 
@@ -139,7 +143,7 @@ Names are trimmed and must contain 1–100 characters. Emails use the same norma
 
 The request-code endpoint allows 10 requests per client IP in 15 minutes, and signup allows 20, using shared Redis counters. The email-specific 60-second resend cooldown and five OTP attempts also apply. The service uses Express's socket-derived IP; configure trusted proxies explicitly when adding a gateway. If account creation fails after a correct OTP is consumed, request a new OTP before retrying.
 
-Run `npm run test:auth` with PostgreSQL and Redis available. These tests exercise the handlers through HTTP, hash and verify real passwords, and clean up only their uniquely named test users and Redis keys. SMTP sending is mocked, so no live emails are sent.
+Run `npm run test:auth` with PostgreSQL and Redis available. Tests exercise HTTP handlers, hash real passwords, and check welcome outbox creation. Kafka publication is mocked, and temporary users, outbox rows, and Redis keys are cleaned up. Stop the running user service before tests so its background publisher does not pick up test outbox rows; use a separate test database for concurrent development/testing.
 
 ## Cookie login and refresh sessions
 
@@ -159,6 +163,10 @@ The `accessToken` cookie lasts 15 minutes and has path `/`. The `refreshToken` c
 `ACCESS_TOKEN_SECRET` and `REFRESH_TOKEN_SECRET` in the service `.env` must be separate random secrets, each at least 32 characters long. Local setup includes generated values. JWTs use HS256 with pinned algorithm, issuer, audience, token type, and expiry checks. Tokens contain user/session IDs, rather than passwords or profile data.
 
 Redis stores one `userservice:session:<sessionId>` record per login, containing the user ID and a SHA-256 hash of the current refresh token. Refresh atomically replaces that hash and renews the seven-day session lifetime. Replaying a previously rotated, signed refresh token revokes that entire session. Serialize frontend refresh requests: simultaneous use of one refresh token is treated as reuse and requires a new login. Existing access tokens otherwise remain valid until expiry while their Redis session is active. Logout and refresh-token replay revoke access immediately for subsequent requests through `requireAuth`; Redis must be available for protected requests. Separate logins have independent sessions.
+
+Password and Google login also cache the public profile under `userservice:profile:<userId>` for 12 hours (43,200 seconds). The cache contains only ID, first/last names, email, verification flag, and creation/update timestamps. Password hashes, Google identity IDs, tokens, and session data are excluded. `/me` validates the access token and Redis session first, then reads this profile cache; a miss, expired entry, or malformed entry falls back to PostgreSQL and repopulates the cache. Reads do not extend its TTL. Profile cache errors fall back to the database where possible; authentication still depends on Redis sessions. Login and successful refresh overwrite the profile with current database values, and logout clears it. Other active sessions remain usable and repopulate the shared profile when needed. Existing keys retain their previous TTL until login, successful refresh, or cache repopulation writes them again.
+
+`utils/userProfile.js` exports `invalidateUserProfile(userId)` for future profile-edit, account-disable, and account-delete handlers to call after successful database changes. Direct database edits can remain visible as stale profile data for up to 12 hours; refresh checks PostgreSQL immediately and clears the cache/revokes that session if the user was deleted or unverified. The profile cache is separate from the seven-day session record. In RedisInsight, inspect `userservice:profile:*` after login to see the public profile and its TTL.
 
 Login allows 20 requests per IP per 15 minutes; refresh and logout each allow 60. No PostgreSQL schema changes are required for sessions.
 
@@ -182,7 +190,7 @@ await fetch('http://localhost:3001/api/v1/auth/login', {
 });
 ```
 
-Run `npm run test:login` for cookie/token integration tests, or `npm test` for all signup, OTP, and login tests. Tests use temporary database users and Redis sessions and clean up their own data; SMTP is mocked where used. Token and cookie APIs follow the [jsonwebtoken documentation](https://github.com/auth0/node-jsonwebtoken) and [Express cookie API](https://expressjs.com/en/5x/api.html#res.cookie).
+Run `npm run test:login` for cookie/token tests. `npm test` runs authentication, OTP, Google, outbox, and the real Kafka pipeline tests; PostgreSQL, Redis, and Kafka must be available. Stop the normal user service first as explained above. SMTP is mocked throughout the tests. The Kafka pipeline test uses disposable topics/groups and deletes them afterward. Token and cookie APIs follow the [jsonwebtoken documentation](https://github.com/auth0/node-jsonwebtoken) and [Express cookie API](https://expressjs.com/en/5x/api.html#res.cookie).
 
 ## Google Identity Services sign-in
 
@@ -219,5 +227,189 @@ Automatic matching requires a verified Google email for which Google is authorit
 Google challenge requests allow 30 requests per IP per 15 minutes, and Google sign-in allows 20. Challenges are consumed atomically, and a new challenge invalidates the previous challenge cookie's record. Complete one Google flow at a time per browser.
 
 Run `npm run test:google` for Google integration tests, or `npm test` for the full suite. Google certificate retrieval is replaced with local RSA public keys in tests; Google's SDK performs real signature, issuer, audience, and expiry validation on locally signed test tokens. Tests use only temporary database users and Redis state. Live Google sign-in requires your configured client ID and a browser interaction.
+
+## Kafka notification service
+
+The Compose stack uses a single Apache Kafka broker/controller in KRaft mode, with persistent storage and no ZooKeeper. Kafka listens on `localhost:9092` for Node.js services running on the host and `kafka:19092` for Docker containers. Kafbat UI connects through the internal listener and is available at <http://localhost:8082>. `KAFKA_PORT`, `KAFKA_ADVERTISED_HOST`, and `KAFKA_UI_PORT` are root `.env` settings. Update both services' `KAFKA_BROKERS` if the external port changes. This local setup uses plaintext transport and loopback-bound published ports; a deployed Kafka cluster needs its own authenticated, encrypted configuration. See the [Apache Docker guide](https://hub.docker.com/r/apache/kafka) and [Kafbat setup](https://ui.docs.kafbat.io/overview/getting-started).
+
+`kafka-init` creates these topics after Kafka becomes healthy. It exits successfully after initialization; it is not a continuously running service.
+
+| Topic | Purpose | Retention |
+| --- | --- | --- |
+| `irctc.notifications.v1` | Version 1 OTP and welcome email events | 24 hours |
+| `irctc.notifications.dlq.v1` | Failed event IDs, reason codes, and source offsets | 7 days |
+
+Both topics have three partitions and one replica for local development. Messages are keyed by a hash of the normalized email to keep a recipient's events in partition order. `signup.otp.requested` contains the recipient, expiry, and encrypted OTP; `user.welcome.requested` contains only the user ID, email, and first name. Passwords, password hashes, access tokens, refresh tokens, and SMTP secrets are excluded. Broker retention is asynchronous segment cleanup, not a precise per-message TTL; OTP expiry is enforced independently by the worker and user service.
+
+```mermaid
+sequenceDiagram
+  participant Client
+  participant Users as User service
+  participant DB as PostgreSQL / Redis
+  participant Kafka
+  participant Notifications as Notification service
+  participant Gmail
+  Client->>Users: Request signup OTP
+  Users->>DB: Store OTP digest and cooldown in Redis
+  Users->>Kafka: Publish encrypted OTP request
+  Users-->>Client: 202 Verification email queued
+  Kafka->>Notifications: OTP event
+  Notifications->>Gmail: Send OTP email
+  Client->>Users: Signup with OTP / Google credential
+  Users->>DB: Verify identity; create user and welcome outbox row atomically
+  Users-->>Client: Account created
+  Users->>Kafka: Background outbox publisher sends welcome event
+  Kafka->>Notifications: Welcome event
+  Notifications->>Gmail: Send welcome email
+```
+
+The user service alone generates and verifies signup OTPs; the notification service does not access userservice OTP keys or the users database. Its Redis keys use the `notificationservice:` prefix for delivery deduplication and temporary processing locks. The same Redis instance is shared locally, with separate key ownership. The welcome event is created only for a new account, including Google signup; repeat login and attaching Google to an existing account do not create another welcome event.
+
+`withWelcomeEvent()` uses Prisma nested writes to commit the account and welcome event in one PostgreSQL transaction. A background publisher polls pending rows once a second, publishes with Kafka acknowledgement, then sets `publishedAt`. Kafka failures retain the event and retry with exponential backoff up to 60 seconds. A crash after Kafka accepts the event but before PostgreSQL is updated can republish the same event ID. Published rows are retained for inspection; add a retention job when the project needs one.
+
+The notification service consumes with group `irctc-email-notifications-v1`, including retained backlog on its first run. Each event gets up to three SMTP attempts with backoff. Accepted messages have a seven-day Redis deduplication marker and stable email Message-ID. Malformed events and exhausted delivery failures produce sanitized dead-letter metadata; the original email content, OTP, and raw SMTP errors are not copied into the DLQ. Unknown infrastructure failures leave the Kafka offset uncommitted for retry. An offset is committed only after successful handling or acknowledged dead-letter publication. DLQ records are diagnostic; there is no automatic redrive endpoint.
+
+Delivery is **at least once**. SMTP acceptance followed by a crash before Redis records success can produce a duplicate email on retry. The deduplication marker reduces duplicates but cannot make Gmail delivery exactly once. SMTP success also does not prove inbox delivery. OTP requests are acknowledged only after broker publication; a process crash between Redis reservation and publication may leave a cooldown without an email, so requesting again after the cooldown recovers.
+
+For a new checkout, copy each service's `.env.example` to `.env`. Configure Gmail only in `backend/notificationservice/.env`. Copy the correct `REDIS_URL` into both services and set the same independently generated `NOTIFICATION_ENCRYPTION_KEY` in both files:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+The encryption key is separate from `OTP_SECRET` and JWT secrets. Keep it stable while queued OTP events are pending; a mismatched key prevents decryption. Both service configs default to `KAFKA_BROKERS=localhost:9092` and `KAFKA_NOTIFICATION_TOPIC=irctc.notifications.v1`. The notification config also supplies `KAFKA_DLQ_TOPIC` and its stable consumer group ID. Do not change the group ID simply to restart the worker, as a fresh group replays retained events.
+
+Run the infrastructure, then each service in its own terminal:
+
+```powershell
+# Terminal 1 — repository root
+docker compose up -d
+
+# Terminal 2
+cd E:\desktop\IRCTC\backend\userservice
+npm ci
+npx prisma migrate deploy
+npm run prisma:generate
+npm run dev
+
+# Terminal 3
+cd E:\desktop\IRCTC\backend\notificationservice
+npm ci
+npm run dev
+```
+
+The user API remains at <http://localhost:3001>. The notification service exposes <http://localhost:3002/health> for liveness and <http://localhost:3002/ready> for Redis/Kafka consumer readiness; neither exposes email-sending operations. Startup logs connection and service status. Delivery logs contain event IDs and types, not email addresses, OTPs, or credentials.
+
+Test with the existing Postman signup routes. Request `POST /api/v1/auth/signup/otp` and expect `202` with `message: "Verification email queued"`, then use the emailed code in `POST /api/v1/auth/signup`. A welcome email follows successful creation. A first Google signup also queues a welcome. If the worker is stopped, events wait in Kafka; start it within five minutes to deliver an OTP before expiry. Watch topics and consumer lag in Kafka UI, and inspect failed event metadata in the DLQ when necessary.
+
+Run `npm test` in userservice and then notificationservice, with infrastructure running and the normal user service stopped. User-service tests cover the transactional outbox and a real Kafka producer/consumer pipeline with mocked SMTP, while notification-service tests cover templates, encryption, expiry, retries, malformed events, and deduplication. No test sends live email.
+
+## Manual test of the complete workflow
+
+Your existing local `.env` files are configured. Keep them when restarting; copying the example files over them would replace credentials. The root `.env` configures Docker, `backend/userservice/.env` configures the API, and `backend/notificationservice/.env` contains Gmail SMTP credentials. Both services must use the same `NOTIFICATION_ENCRYPTION_KEY` and Kafka topic, and their Redis URLs must match the local Docker Redis password. These are different environment files with different responsibilities.
+
+Start from stopped services using three PowerShell terminals. `docker compose up -d` starts infrastructure only; the two Node.js applications require their own commands.
+
+**Terminal 1: infrastructure**
+
+```powershell
+cd E:\desktop\IRCTC
+docker compose up -d
+docker compose ps -a
+```
+
+Wait for Redis, PostgreSQL, and Kafka to be healthy. `kafka-init` should show `Exited (0)` after creating/checking topics. Kafka UI and pgAdmin should be running.
+
+**Terminal 2: notification service**
+
+```powershell
+cd E:\desktop\IRCTC\backend\notificationservice
+npm ci
+npm run dev
+```
+
+Leave the terminal running. Open <http://localhost:3002/ready> and expect HTTP `200` with `status: "ready"`.
+
+**Terminal 3: user service**
+
+```powershell
+cd E:\desktop\IRCTC\backend\userservice
+npm ci
+npx prisma migrate deploy
+npm run prisma:generate
+npm run dev
+```
+
+Leave this terminal running too. Open <http://localhost:3001/health> and expect HTTP `200` with `status: "ok"`. Dependency installation and Prisma setup are included for a fresh checkout; routine restarts only need `npm run dev` in each service folder after starting Docker.
+
+**Postman: request a real OTP**
+
+Use Body → raw → JSON, which sets `Content-Type: application/json`. Replace the placeholder with an inbox you control that is not already registered. Existing emails return `409`.
+
+`POST http://localhost:3001/api/v1/auth/signup/otp`
+
+```json
+{ "email": "your-new-email@gmail.com" }
+```
+
+Expect HTTP `202`:
+
+```json
+{ "message": "Verification email queued", "expiresIn": 300 }
+```
+
+The API stores the OTP digest in Redis and publishes an encrypted OTP event. The notification service consumes the event and sends the code to that inbox. Check inbox/spam; `202` confirms queueing, not inbox delivery. Use the code within five minutes of the original request. Requesting another code has a 60-second cooldown.
+
+**Postman: create the account**
+
+`POST http://localhost:3001/api/v1/auth/signup`
+
+```json
+{
+  "firstName": "Alex",
+  "lastName": "Kumar",
+  "email": "your-new-email@gmail.com",
+  "password": "RailwayDemo@12345",
+  "otp": "123456"
+}
+```
+
+Use the same email as the OTP request, replace `123456` with the received code, and choose your own password of 15–128 characters. The OTP must be a quoted six-digit string. Expect HTTP `201` and `Account created successfully`. The user and welcome event are committed together in PostgreSQL; the background publisher forwards the event to Kafka, and the notification service sends the welcome email. Password signup does not log in automatically.
+
+**Postman: login and session**
+
+`POST http://localhost:3001/api/v1/auth/login`
+
+```json
+{
+  "email": "your-new-email@gmail.com",
+  "password": "RailwayDemo@12345"
+}
+```
+
+Use the password chosen during signup. Expect HTTP `200` and `accessToken`/`refreshToken` in Postman's cookie jar. Postman automatically sends these cookies on subsequent matching requests; tokens do not appear in the JSON body. Keep the hostname `localhost` consistent.
+
+| Request | Body | Expected result |
+| --- | --- | --- |
+| `GET http://localhost:3001/api/v1/auth/me` | None | `200`, your user profile |
+| `POST http://localhost:3001/api/v1/auth/refresh` | None | `200`, rotated cookies |
+| `POST http://localhost:3001/api/v1/auth/logout` | None | `200`, cookies cleared and session revoked |
+| `GET http://localhost:3001/api/v1/auth/me` after logout | None | `401` |
+
+**Google signup/sign-in**
+
+Open <http://localhost:3001/auth/google-test> and choose Continue with Google. A new Google account creates a user and queues one welcome email. An existing Google identity or matching verified Gmail/Workspace account signs in to the existing user and does not send another welcome. Google signup does not require the email OTP endpoint. The browser and Postman have separate cookie jars, so use the page's Check /me button to inspect the browser session. In browser DevTools, expand Application → Cookies → the localhost origin to inspect the two HttpOnly cookies.
+
+**Inspect the workflow**
+
+| Tool | URL | What to inspect |
+| --- | --- | --- |
+| Kafka UI | <http://localhost:8082> | `irctc.notifications.v1` messages and notification consumer lag |
+| RedisInsight | <http://localhost:8001> | OTP digest/cooldown, authentication sessions, and notification deduplication keys |
+| pgAdmin | <http://localhost:8081> | `users` and `notification_outbox`; successful publication sets `publishedAt` |
+
+A healthy signup produces one OTP email, one new user, one welcome event, and one welcome email. The DLQ should remain empty during a successful workflow. SMTP logs say `Email accepted by provider`; check the actual inbox to confirm receipt. Logs do not print OTPs or email contents.
+
+To see Kafka queueing naturally, stop only the notification service with Ctrl+C, request an OTP, then restart that service within five minutes. The API should still return `202`, and the worker should deliver the queued email after restarting. When finished, stop both Node.js terminals with Ctrl+C, then run `docker compose down` from the repository root. This retains the named Docker volumes and existing accounts for the next start.
 
 

@@ -1,12 +1,9 @@
 const prisma = require('../config/prisma');
 const { createSession } = require('../utils/tokens');
 const { setAuthCookies } = require('../utils/authCookies');
+const { withWelcomeEvent } = require('../events/welcomeOutbox');
 const { issueGoogleChallenge, verifyGoogleCredential, consumeGoogleChallenge, clearGoogleChallenge } = require('../utils/googleAuth');
-
-const publicUserFields = {
-  id: true, firstName: true, lastName: true, email: true,
-  isEmailVerified: true, createdAt: true, updatedAt: true,
-};
+const { publicUserFields, cacheUserProfile } = require('../utils/userProfile');
 
 function requestError(message, statusCode) {
   return Object.assign(new Error(message), { statusCode });
@@ -82,7 +79,7 @@ async function googleLogin(req, res, next) {
         if (existingEmail) {
           user = await attachGoogleIdentity(existingEmail, profile);
         } else {
-          user = await prisma.user.create({ data: newUser, select: publicUserFields });
+          user = await prisma.user.create({ data: withWelcomeEvent(newUser), select: publicUserFields });
           created = true;
         }
       } catch (error) {
@@ -97,7 +94,9 @@ async function googleLogin(req, res, next) {
         if (!user.isEmailVerified) throw requestError('Verify your email before logging in', 403);
       }
     }
-    setAuthCookies(res, await createSession(user.id));
+    const tokens = await createSession(user.id);
+    await cacheUserProfile(user);
+    setAuthCookies(res, tokens);
     return res.status(created ? 201 : 200).json({ message: 'Google sign-in successful', user });
   } catch (error) {
     if (error.statusCode === 401) clearGoogleChallenge(res);

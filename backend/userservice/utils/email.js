@@ -1,8 +1,9 @@
 const { createHash, createHmac, randomInt, randomUUID } = require('node:crypto');
-const mailer = require('../config/mailer');
+const notifications = require('../events/notificationProducer');
 const config = require('../config');
 const logger = require('../config/logger');
 const { redisClient, connectRedis } = require('../config/redis');
+const { OTP_EMAIL, encryptOtp, notificationEvent } = require('../../shared/notifications');
 
 const OTP_TTL_SECONDS = 300;
 const RESEND_COOLDOWN_SECONDS = 60;
@@ -34,7 +35,7 @@ const VERIFY_OTP = `
   return 0
 `;
 
-// A failed delivery must not delete a newer code issued by another request.
+// A failed publication must not delete a newer code issued by another request.
 const CANCEL_OTP = `
   if redis.call('HGET', KEYS[1], 'id') == ARGV[1] then
     redis.call('DEL', KEYS[1])
@@ -82,13 +83,14 @@ function otpDigest(email, otp) {
 async function sendOtp(email) {
   const recipient = normalizeEmail(email);
 
-  if (!config.gmailUser || !config.gmailAppPassword) {
-    throw requestError('GMAIL_USER and GMAIL_APP_PASSWORD must be configured', 503);
-  }
-
   const otp = randomInt(0, 1000000).toString().padStart(6, '0');
   const digest = otpDigest(recipient, otp);
   const id = randomUUID();
+  const event = notificationEvent(OTP_EMAIL, {
+    email: recipient,
+    otp: encryptOtp(otp, config.notificationEncryptionKey, id),
+    expiresAt: new Date(Date.now() + OTP_TTL_SECONDS * 1000).toISOString(),
+  }, id);
   const keys = otpKeys(recipient);
 
   await connectRedis();
@@ -104,24 +106,15 @@ async function sendOtp(email) {
   }
 
   try {
-    const delivery = await mailer.sendMail({
-      to: recipient,
-      from: { address: config.gmailUser, name: config.emailFromName },
-      subject: 'Your IRCTC signup verification code',
-      text: `Your IRCTC signup verification code is ${otp}. It expires in 5 minutes. If you did not request this code, you can ignore this email.`,
-      html: `<p>Your IRCTC signup verification code is:</p><p><strong>${otp}</strong></p><p>This code expires in 5 minutes. If you did not request it, you can ignore this email.</p>`,
-    });
-    if (!delivery.accepted?.length) {
-      throw new Error('Email provider did not accept the recipient');
-    }
+    await notifications.publishNotification(event);
   } catch {
     try {
       await redisClient.eval(CANCEL_OTP, { keys, arguments: [id] });
     } catch {
-      logger.error('Unable to clear signup OTP after email delivery failure');
+      logger.error('Unable to clear signup OTP after Kafka publication failure');
     }
-    // SMTP errors can contain message contents or credentials; do not log them.
-    throw requestError('Unable to send verification email. Please try again', 502);
+    // Transport errors may contain credentials or payloads; never log them here.
+    throw requestError('Unable to queue verification email. Please try again', 503);
   }
 
   // Never return the OTP to the caller or include it in application logs.

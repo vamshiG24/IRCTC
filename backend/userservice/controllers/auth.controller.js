@@ -4,16 +4,8 @@ const prisma = require('../config/prisma');
 const { sendOtp, verifyOtp, normalizeEmail } = require('../utils/email');
 const { createSession, rotateSession, verifyToken, revokeSession } = require('../utils/tokens');
 const { setAuthCookies, clearAuthCookies } = require('../utils/authCookies');
-
-const publicUserFields = {
-  id: true,
-  firstName: true,
-  lastName: true,
-  email: true,
-  isEmailVerified: true,
-  createdAt: true,
-  updatedAt: true,
-};
+const { withWelcomeEvent } = require('../events/welcomeOutbox');
+const { publicUserFields, cacheUserProfile, getUserProfile, invalidateUserProfile } = require('../utils/userProfile');
 
 function requestError(message, statusCode) {
   return Object.assign(new Error(message), { statusCode });
@@ -42,7 +34,7 @@ async function sendSignupOtp(req, res, next) {
     }
 
     const { expiresIn } = await sendOtp(email);
-    return res.status(202).json({ message: 'Verification code sent', expiresIn });
+    return res.status(202).json({ message: 'Verification email queued', expiresIn });
   } catch (error) {
     if (error.statusCode === 429 && error.retryAfter) {
       res.set('Retry-After', String(error.retryAfter));
@@ -78,7 +70,7 @@ async function signup(req, res, next) {
 
     const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
     const user = await prisma.user.create({
-      data: { firstName, lastName, email, passwordHash, isEmailVerified: true },
+      data: withWelcomeEvent({ firstName, lastName, email, passwordHash, isEmailVerified: true }),
       select: publicUserFields,
     });
 
@@ -120,6 +112,7 @@ async function login(req, res, next) {
     }
 
     const tokens = await createSession(user.id);
+    await cacheUserProfile(user);
     setAuthCookies(res, tokens);
     const { passwordHash, ...publicUser } = user;
     return res.status(200).json({ message: 'Logged in successfully', user: publicUser });
@@ -134,11 +127,13 @@ async function refresh(req, res, next) {
     const claims = verifyToken(token, 'refresh');
     const user = await prisma.user.findUnique({ where: { id: claims.sub }, select: publicUserFields });
     if (!user || !user.isEmailVerified) {
+      await invalidateUserProfile(claims.sub);
       await revokeSession(claims.sid);
       throw requestError('Session is no longer valid. Please log in again', 401);
     }
 
     const tokens = await rotateSession(token);
+    await cacheUserProfile(user);
     setAuthCookies(res, tokens);
     return res.status(200).json({ message: 'Tokens refreshed successfully' });
   } catch (error) {
@@ -158,7 +153,10 @@ async function logout(req, res, next) {
         if (error.statusCode !== 401) throw error;
       }
     }
-    if (claims) await revokeSession(claims.sid);
+    if (claims) {
+      await revokeSession(claims.sid);
+      await invalidateUserProfile(claims.sub);
+    }
     clearAuthCookies(res);
     return res.status(200).json({ message: 'Logged out successfully' });
   } catch (error) {
@@ -168,8 +166,9 @@ async function logout(req, res, next) {
 
 async function me(req, res, next) {
   try {
-    const user = await prisma.user.findUnique({ where: { id: req.auth.userId }, select: publicUserFields });
+    const user = await getUserProfile(req.auth.userId);
     if (!user || !user.isEmailVerified) {
+      await invalidateUserProfile(req.auth.userId);
       await revokeSession(req.auth.sessionId);
       clearAuthCookies(res);
       throw requestError('Session is no longer valid. Please log in again', 401);

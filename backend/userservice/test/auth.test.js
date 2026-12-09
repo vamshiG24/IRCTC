@@ -4,11 +4,12 @@ const { after, before, beforeEach, describe, it } = require('node:test');
 const express = require('express');
 const argon2 = require('argon2');
 
-process.env.GMAIL_APP_PASSWORD = 'testpassword1234';
-process.env.GMAIL_USER = 'otp-tests@gmail.com';
+process.env.NOTIFICATION_ENCRYPTION_KEY = 'a'.repeat(64);
 process.env.OTP_SECRET = 'test-only-signup-secret-with-more-than-32-characters';
 
-const mailer = require('../config/mailer');
+const notifications = require('../events/notificationProducer');
+const { decryptOtp } = require('../../shared/notifications');
+const config = require('../config');
 const prisma = require('../config/prisma');
 const logger = require('../config/logger');
 const { redisClient, connectRedis } = require('../config/redis');
@@ -17,7 +18,7 @@ const errorHandler = require('../middleware/errorHandler');
 const createAuthRateLimiter = require('../middleware/authRateLimit');
 
 describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, () => {
-  const originalSend = mailer.sendMail;
+  const originalSend = notifications.publishNotification;
   const rateScope = `test-signup-${randomUUID()}`;
   let server;
   let baseUrl;
@@ -46,14 +47,13 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
   beforeEach(() => {
     messages = [];
     // A stubbed provider is used for every test: no real emails are sent.
-    mailer.sendMail = async (message) => {
+    notifications.publishNotification = async (message) => {
       messages.push(message);
-      return { accepted: [message.to] };
     };
   });
 
   after(async () => {
-    mailer.sendMail = originalSend;
+    notifications.publishNotification = originalSend;
     if (server) await new Promise((resolve) => server.close(resolve));
     if (redisClient.isReady) {
       for await (const keys of redisClient.scanIterator({ MATCH: `userservice:rate-limit:${rateScope}:*`, COUNT: 100 })) {
@@ -89,9 +89,9 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
   async function requestOtp(email) {
     const response = await post('/api/v1/auth/signup/otp', { email });
     assert.equal(response.status, 202);
-    assert.deepEqual(response.body, { message: 'Verification code sent', expiresIn: 300 });
-    const message = messages.findLast((item) => item.to === email.trim().toLowerCase());
-    return message.text.match(/\b\d{6}\b/)[0];
+    assert.deepEqual(response.body, { message: 'Verification email queued', expiresIn: 300 });
+    const message = messages.findLast((item) => item.data.email === email.trim().toLowerCase());
+    return decryptOtp(message.data.otp, config.notificationEncryptionKey, message.id);
   }
 
   function signupBody(email, otp) {
@@ -122,6 +122,11 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
     const stored = await prisma.user.findUnique({ where: { email } });
     assert.match(stored.passwordHash, /^\$argon2id\$/);
     assert.equal(await argon2.verify(stored.passwordHash, signupBody(email, otp).password), true);
+    const events = await prisma.notificationOutbox.findMany({ where: { userId: stored.id } });
+    assert.equal(events.length, 1);
+    assert.equal(events[0].payload.type, 'user.welcome.requested');
+    assert.equal(events[0].payload.data.email, email);
+    assert.equal(JSON.stringify(events[0].payload).includes(stored.passwordHash), false);
   });
 
   it('rejects signup without an OTP or with a code belonging to another email', async (t) => {
@@ -234,11 +239,11 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
     assert.equal(messages.length, 1);
   });
 
-  it('handles provider failures without creating an account or exposing provider details', async (t) => {
+  it('handles Kafka failures without creating an account or exposing provider details', async (t) => {
     const { email } = account(t);
-    mailer.sendMail = async () => { throw new Error('Private provider response'); };
+    notifications.publishNotification = async () => { throw new Error('Private provider response'); };
     const response = await post('/api/v1/auth/signup/otp', { email });
-    assert.equal(response.status, 502);
+    assert.equal(response.status, 503);
     assert.equal(response.body.error.message, 'Internal server error');
     assert.equal(await prisma.user.count({ where: { email } }), 0);
   });

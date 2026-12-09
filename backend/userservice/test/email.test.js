@@ -2,19 +2,19 @@ const assert = require('node:assert/strict');
 const { createHash, randomUUID } = require('node:crypto');
 const { after, before, beforeEach, describe, it } = require('node:test');
 
-// Gmail SMTP is stubbed below: these integration tests never send real emails.
-process.env.GMAIL_APP_PASSWORD = 'testpassword1234';
-process.env.GMAIL_USER = 'otp-tests@gmail.com';
+// Kafka publication is stubbed below: these integration tests never send real emails.
+process.env.NOTIFICATION_ENCRYPTION_KEY = 'a'.repeat(64);
 process.env.OTP_SECRET = 'test-only-otp-secret-with-more-than-32-characters';
 
-const mailer = require('../config/mailer');
+const notifications = require('../events/notificationProducer');
+const { decryptOtp } = require('../../shared/notifications');
 const config = require('../config');
 const logger = require('../config/logger');
 const { redisClient, connectRedis } = require('../config/redis');
 const { sendOtp, verifyOtp } = require('../utils/email');
 
 describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
-  const originalSend = mailer.sendMail;
+  const originalSend = notifications.publishNotification;
   let messages;
 
   before(async () => {
@@ -24,14 +24,13 @@ describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
 
   beforeEach(() => {
     messages = [];
-    mailer.sendMail = async (message) => {
+    notifications.publishNotification = async (message) => {
       messages.push(message);
-      return { accepted: [message.to] };
     };
   });
 
   after(() => {
-    mailer.sendMail = originalSend;
+    notifications.publishNotification = originalSend;
     if (redisClient.isOpen) redisClient.destroy();
   });
 
@@ -45,9 +44,10 @@ describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
   }
 
   function deliveredCode() {
-    const code = messages.at(-1).text.match(/\b\d{6}\b/);
-    assert.ok(code, 'email contains a six-digit code');
-    return code[0];
+    const event = messages.at(-1);
+    const code = decryptOtp(event.data.otp, config.notificationEncryptionKey, event.id);
+    assert.match(code, /^\d{6}$/);
+    return code;
   }
 
   it('sends a code, stores no plaintext OTP, and consumes it after verification', async (t) => {
@@ -56,8 +56,9 @@ describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
     const otp = deliveredCode();
 
     assert.deepEqual(result, { expiresIn: 300 });
-    assert.equal(messages[0].to, email);
-    assert.equal(messages[0].from.address, process.env.GMAIL_USER);
+    assert.equal(messages[0].data.email, email);
+    assert.equal(messages[0].type, 'signup.otp.requested');
+    assert.equal(JSON.stringify(messages[0]).includes(otp), false);
     const stored = await redisClient.hGetAll(keys[0]);
     assert.equal(stored.digest.length, 64);
     assert.equal(Object.values(stored).includes(otp), false);
@@ -122,46 +123,44 @@ describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
     assert.equal(results.filter(Boolean).length, 1);
   });
 
-  it('clears a failed delivery so the user can retry immediately', async (t) => {
+  it('clears a failed publication so the user can retry immediately', async (t) => {
     const { email } = challenge(t);
-    mailer.sendMail = async () => { throw new Error('Simulated Gmail SMTP failure'); };
-    await assert.rejects(sendOtp(email), (error) => error.statusCode === 502);
+    notifications.publishNotification = async () => { throw new Error('Simulated Kafka publication failure'); };
+    await assert.rejects(sendOtp(email), (error) => error.statusCode === 503);
 
-    mailer.sendMail = async (message) => {
+    notifications.publishNotification = async (message) => {
       messages.push(message);
-      return { accepted: [message.to] };
     };
     await sendOtp(email);
     assert.equal(await verifyOtp(email, deliveredCode()), true);
   });
 
-  it('clears the challenge when SMTP does not accept the recipient', async (t) => {
+  it('clears the challenge when Kafka rejects the publication', async (t) => {
     const { email, keys } = challenge(t);
-    mailer.sendMail = async () => ({ accepted: [], rejected: [email] });
+    notifications.publishNotification = async () => { throw new Error('Kafka rejected the publication'); };
 
-    await assert.rejects(sendOtp(email), (error) => error.statusCode === 502);
+    await assert.rejects(sendOtp(email), (error) => error.statusCode === 503);
     assert.equal(await redisClient.exists(keys[0]), 0);
     assert.equal(await redisClient.exists(keys[1]), 0);
   });
 
-  it('does not erase a newer code when an older delivery fails', async (t) => {
+  it('does not erase a newer code when an older publication fails', async (t) => {
     const { email, keys } = challenge(t);
     let rejectFirst;
     let signalFirst;
     const firstStarted = new Promise((resolve) => { signalFirst = resolve; });
     const firstDelivery = new Promise((resolve, reject) => { rejectFirst = reject; });
     let callCount = 0;
-    mailer.sendMail = async (message) => {
+    notifications.publishNotification = async (message) => {
       messages.push(message);
       callCount += 1;
       if (callCount === 1) {
         signalFirst();
         return firstDelivery;
       }
-      return { accepted: [message.to] };
     };
 
-    const firstResult = assert.rejects(sendOtp(email), (error) => error.statusCode === 502);
+    const firstResult = assert.rejects(sendOtp(email), (error) => error.statusCode === 503);
     await firstStarted;
     await redisClient.expire(keys[1], 0);
     await sendOtp(email);
@@ -182,18 +181,18 @@ describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
     assert.equal(messages.length, 0);
   });
 
-  it('fails clearly when Gmail SMTP or the OTP secret is missing', async (t) => {
+  it('fails clearly when the encryption key or OTP secret is missing', async (t) => {
     const { email } = challenge(t);
-    const appPassword = config.gmailAppPassword;
+    const encryptionKey = config.notificationEncryptionKey;
     const secret = config.otpSecret;
     t.after(() => {
-      config.gmailAppPassword = appPassword;
+      config.notificationEncryptionKey = encryptionKey;
       config.otpSecret = secret;
     });
 
-    config.gmailAppPassword = '';
+    config.notificationEncryptionKey = '';
     await assert.rejects(sendOtp(email), (error) => error.statusCode === 503);
-    config.gmailAppPassword = appPassword;
+    config.notificationEncryptionKey = encryptionKey;
     config.otpSecret = '';
     await assert.rejects(sendOtp(email), (error) => error.statusCode === 503);
     assert.equal(messages.length, 0);
