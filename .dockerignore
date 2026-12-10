@@ -1,0 +1,13 @@
+.git
+**/node_modules
+**/.env
+**/.env.*
+**/.agents
+**/.claude
+**/.windsurf
+**/skills-lock.json
+**/test
+**/coverage
+**/dist
+**/*.log
+frontend

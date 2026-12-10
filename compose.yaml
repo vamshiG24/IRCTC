@@ -1,5 +1,16 @@
 name: irctc
 
+x-userservice-environment: &userservice-environment
+  PORT: 3001
+  REDIS_HOST: redis
+  REDIS_INTERNAL_PORT: 6379
+  DATABASE_HOST: postgres
+  DATABASE_INTERNAL_PORT: 5432
+  KAFKA_BROKERS: kafka:19092
+  REQUIRE_GATEWAY: "true"
+  GATEWAY_TRUSTED_PROXY: uniquelocal
+  GATEWAY_ORIGIN: ${PUBLIC_API_ORIGIN:-http://localhost:3000}
+
 services:
   redis:
     image: redis/redis-stack:latest
@@ -8,8 +19,10 @@ services:
       REDIS_ARGS: "--appendonly yes --requirepass ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the root .env}"
       REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the root .env}
     ports:
-      - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${REDIS_PORT:-6379}:6379"
-      - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${REDISINSIGHT_PORT:-8001}:8001"
+      - "${GUI_BIND_ADDRESS:-127.0.0.1}:${REDISINSIGHT_PORT:-8001}:8001"
+    networks:
+      - data
+      - tools
     volumes:
       - redis_data:/data
     healthcheck:
@@ -26,8 +39,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-irctc_users}
       POSTGRES_USER: ${POSTGRES_USER:-irctc_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
-    ports:
-      - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${POSTGRES_PORT:-5432}:5432"
+    networks:
+      - data
     volumes:
       - postgres_data:/var/lib/postgresql
     healthcheck:
@@ -45,7 +58,10 @@ services:
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:?Set PGADMIN_DEFAULT_PASSWORD in the root .env}
       PGADMIN_DISABLE_POSTFIX: "1"
     ports:
-      - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${PGADMIN_PORT:-8081}:80"
+      - "${GUI_BIND_ADDRESS:-127.0.0.1}:${PGADMIN_PORT:-8081}:80"
+    networks:
+      - data
+      - tools
     volumes:
       - pgadmin_data:/var/lib/pgadmin
     depends_on:
@@ -55,8 +71,8 @@ services:
   kafka:
     image: apache/kafka:4.2.2
     restart: unless-stopped
-    ports:
-      - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${KAFKA_PORT:-9092}:9092"
+    networks:
+      - data
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -86,6 +102,8 @@ services:
   kafka-init:
     image: apache/kafka:4.2.2
     restart: "no"
+    networks:
+      - data
     depends_on:
       kafka:
         condition: service_healthy
@@ -99,13 +117,160 @@ services:
     image: ghcr.io/kafbat/kafka-ui:v1.4.2
     restart: unless-stopped
     ports:
-      - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${KAFKA_UI_PORT:-8082}:8080"
+      - "${GUI_BIND_ADDRESS:-127.0.0.1}:${KAFKA_UI_PORT:-8082}:8080"
+    networks:
+      - data
+      - tools
     environment:
       KAFKA_CLUSTERS_0_NAME: irctc-local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
     depends_on:
       kafka-init:
         condition: service_completed_successfully
+
+  userservice-migrate:
+    image: irctc-userservice-migrations:local
+    build:
+      context: .
+      dockerfile: backend/userservice/Dockerfile
+      target: migrations
+    env_file:
+      - backend/userservice/.env
+    environment:
+      <<: *userservice-environment
+      CHECKPOINT_DISABLE: "1"
+      PRISMA_HIDE_UPDATE_MESSAGE: "1"
+    networks:
+      - data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  userservice:
+    image: irctc-userservice:local
+    build:
+      context: .
+      dockerfile: backend/userservice/Dockerfile
+      target: production
+    init: true
+    restart: unless-stopped
+    env_file:
+      - backend/userservice/.env
+    environment:
+      <<: *userservice-environment
+    networks:
+      - application
+      - data
+    depends_on:
+      redis:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      userservice-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  notificationservice-migrate:
+    image: irctc-notificationservice:local
+    build:
+      context: .
+      dockerfile: backend/notificationservice/Dockerfile
+    env_file:
+      - backend/notificationservice/.env
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_INTERNAL_PORT: 5432
+      DATABASE_ADMIN_USER: ${POSTGRES_USER:-irctc_user}
+      DATABASE_ADMIN_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
+      REDIS_HOST: redis
+      REDIS_INTERNAL_PORT: 6379
+    command: ["node", "scripts/migrate.js", "--bootstrap", "--import-redis"]
+    networks:
+      - data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: "no"
+
+  notificationservice:
+    image: irctc-notificationservice:local
+    build:
+      context: .
+      dockerfile: backend/notificationservice/Dockerfile
+    init: true
+    stop_grace_period: 90s
+    restart: unless-stopped
+    env_file:
+      - backend/notificationservice/.env
+    environment:
+      PORT: 3002
+      DATABASE_HOST: postgres
+      DATABASE_INTERNAL_PORT: 5432
+      KAFKA_BROKERS: kafka:19092
+    networks:
+      - application
+      - data
+    depends_on:
+      notificationservice-migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3002/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  apigateway:
+    image: irctc-apigateway:local
+    build:
+      context: .
+      dockerfile: backend/apigateway/Dockerfile
+    init: true
+    restart: unless-stopped
+    env_file:
+      - backend/apigateway/.env
+    environment:
+      PORT: 3000
+      API_ORIGIN: ${PUBLIC_API_ORIGIN:-http://localhost:3000}
+      USER_SERVICE_URL: http://userservice:3001
+      REDIS_HOST: redis
+      REDIS_INTERNAL_PORT: 6379
+      TRUST_PROXY: ""
+    ports:
+      - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${GATEWAY_PORT:-3000}:3000"
+    networks:
+      - application
+      - data
+    depends_on:
+      redis:
+        condition: service_healthy
+      userservice:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+networks:
+  application:
+    driver: bridge
+  data:
+    driver: bridge
+    internal: true
+  tools:
+    driver: bridge
 
 volumes:
   redis_data:

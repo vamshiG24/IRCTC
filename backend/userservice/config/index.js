@@ -1,5 +1,6 @@
 const path = require('path');
 const dotenv = require('dotenv');
+const { withServiceHost } = require('../../shared/serviceUrls');
 
 dotenv.config({ path: path.join(__dirname, '..', '.env'), quiet: true });
 
@@ -13,8 +14,8 @@ module.exports = {
   port,
   nodeEnv: process.env.NODE_ENV || 'development',
   logLevel: process.env.LOG_LEVEL || 'info',
-  redisUrl: process.env.REDIS_URL,
-  databaseUrl: process.env.DATABASE_URL,
+  redisUrl: withServiceHost(process.env.REDIS_URL, process.env.REDIS_HOST, process.env.REDIS_INTERNAL_PORT),
+  databaseUrl: withServiceHost(process.env.DATABASE_URL, process.env.DATABASE_HOST, process.env.DATABASE_INTERNAL_PORT),
   kafkaBrokers: (process.env.KAFKA_BROKERS || 'localhost:9092').split(',').map((broker) => broker.trim()).filter(Boolean),
   kafkaClientId: process.env.KAFKA_CLIENT_ID || 'userservice',
   notificationTopic: process.env.KAFKA_NOTIFICATION_TOPIC || 'irctc.notifications.v1',
@@ -25,5 +26,9 @@ module.exports = {
   frontendOrigin: process.env.FRONTEND_ORIGIN || 'http://localhost:5173',
   apiOrigin: process.env.API_ORIGIN || `http://localhost:${port}`,
   googleClientId: process.env.GOOGLE_CLIENT_ID,
+  gatewayOrigin: process.env.GATEWAY_ORIGIN || 'http://localhost:3000',
+  gatewaySharedSecret: process.env.GATEWAY_SHARED_SECRET,
+  gatewayTrustedProxy: process.env.GATEWAY_TRUSTED_PROXY || 'loopback',
+  requireGateway: process.env.REQUIRE_GATEWAY === 'true' || (process.env.NODE_ENV === 'production' && process.env.REQUIRE_GATEWAY !== 'false'),
 };
 

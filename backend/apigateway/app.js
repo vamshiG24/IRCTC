@@ -1,0 +1,61 @@
+const express = require('express');
+const helmet = require('helmet');
+const cors = require('cors');
+const cookieParser = require('cookie-parser');
+const requireAuth = require('./middleware/requireAuth');
+const rateLimit = require('./middleware/rateLimit');
+const requestContext = require('./middleware/requestContext');
+const trustedOrigin = require('./middleware/trustedOrigin');
+const errorHandler = require('./middleware/errorHandler');
+const userRoutes = require('./routes/userRoutes');
+const sanitizeHeaders = require('./middleware/sanitizeHeaders');
+const { createUserServiceProxy } = require('./services/userServiceProxy');
+
+function createApp({ config, redisClient, logger, rateLimitPrefix = 'apigateway:rate-limit:' }) {
+  if (!config.accessTokenSecret || config.accessTokenSecret.length < 32) throw new Error('Configure ACCESS_TOKEN_SECRET with at least 32 characters');
+  if (!config.gatewaySharedSecret || config.gatewaySharedSecret.length < 32) throw new Error('Configure GATEWAY_SHARED_SECRET with at least 32 characters');
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', config.trustProxy);
+  app.use(sanitizeHeaders(config));
+  app.use(requestContext(logger));
+  app.use(helmet());
+  const allowedOrigins = new Set([config.frontendOrigin, config.apiOrigin]);
+  app.use(trustedOrigin(allowedOrigins));
+  app.use(cors({
+    credentials: true,
+    exposedHeaders: ['X-Request-ID', 'Retry-After', 'RateLimit', 'RateLimit-Policy'],
+    origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)),
+  }));
+
+  
+  const proxy = createUserServiceProxy({ config, logger });
+  app.locals.userProxy = proxy;
+  app.get('/', (req, res) => res.json({ message: 'IRCTC API gateway is running', service: 'apigateway' }));
+  app.get('/health', (req, res) => res.json({ status: 'ok', service: 'apigateway' }));
+  app.get('/ready', async (req, res) => {
+    const upstreamHealthy = redisClient.isReady && proxy.state() !== 'open' && await proxy.checkHealth();
+    const ready = Boolean(upstreamHealthy);
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'unavailable', service: 'apigateway', userserviceCircuit: proxy.state() });
+  });
+  app.use((req, res, next) => redisClient.isReady ? next() : res.status(503).json({ error: { message: 'Gateway authentication and rate limiting are temporarily unavailable' } }));
+  app.use(rateLimit({ redisClient, prefix: `${rateLimitPrefix}global:`, windowMs: config.rateLimitWindowMs, limit: config.rateLimitMax }));
+  app.use(cookieParser());
+  app.use((req, res, next) => {
+    if (!req.originalUrl.startsWith('/') || req.originalUrl.startsWith('//')) {
+      return res.status(400).json({ error: { message: 'Invalid request target' } });
+    }
+    return next();
+  });
+  // Preserve JSON/form bytes exactly, including Google credentials, for the downstream parser.
+  app.use(express.raw({ type: () => true, limit: '64kb' }));
+  const authLimiter = rateLimit({ redisClient, prefix: `${rateLimitPrefix}auth:`, windowMs: config.authRateLimitWindowMs, limit: config.authRateLimitMax });
+  app.use(userRoutes({
+    config, authenticate: requireAuth({ config, redisClient }),
+    optionalAuthenticate: requireAuth({ config, redisClient, optional: true }), authLimiter, proxy,
+  }));
+  app.use((req, res) => res.status(404).json({ error: { message: 'Gateway route not found' } }));
+  app.use(errorHandler(logger));
+  return app;
+}
+module.exports = { createApp };

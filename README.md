@@ -5,8 +5,11 @@ Railway reservation project using JavaScript and Node.js for the backend.
 - `frontend/`: placeholder for the frontend.
 - `backend/`: contains independent microservices. Each service owns its Node.js package and dependencies.
 - `backend/userservice/`: Express server with Helmet and cookie-parser.
+- `backend/apigateway/`: client entry point with routing, JWT/session authentication, Redis rate limits, and a userservice circuit breaker.
 - `backend/notificationservice/`: Kafka consumer that sends OTP and welcome emails using Gmail/Nodemailer.
-- `backend/shared/`: versioned notification contract and OTP encryption helpers; no shared database access.
+- `backend/shared/`: notification contracts, OTP encryption, service URL helpers, and reusable gateway identity middleware; no shared database access.
+
+The client entry point is now **`http://localhost:3000`** through `backend/apigateway`. Run `docker compose up -d --build` from the repository root to start the full application. Its [gateway guide](backend/apigateway/README.md) covers token/session validation, circuit-breaker behavior, configuration, and the updated Postman URLs. Notification delivery continues through Kafka.
 
 ## Local infrastructure
 
@@ -23,17 +26,18 @@ docker compose up -d
 docker compose ps
 ```
 
-The root `.env` supplies Docker Compose settings. Each Node.js service has its own `.env`; all real environment files are ignored by Git. The bind address and host ports are configurable; the template binds to the local computer only. Start both Node.js services separately in their own terminals.
+The [notification database guide](backend/notificationservice/README.md) covers processed-event storage, first-run migration, and inspecting delivery status in pgAdmin. The root `.env` supplies Docker Compose settings. Each Node.js service has its own `.env`; all real environment files are ignored by Git. The bind address and host ports are configurable; the template binds to the local computer only. Compose now starts all three Node.js services, performs migrations, and initializes Kafka topics. The optional host-run mode is described below.
 
 Keep the Compose project name `irctc` stable. Compose uses it to identify this project's containers and named volumes. Renaming it creates a separate stack and data volumes; an older running stack can then occupy the same published ports. Run `docker compose` commands from this project root to manage the existing stack.
 
 | Service | Host endpoint with template settings | Data volume |
 | --- | --- | --- |
-| Redis Stack | `localhost:6379` | `redis_data` |
+| Redis Stack | Internal: `redis:6379` | `redis_data` |
+| API gateway | <http://localhost:3000> | Stateless |
 | RedisInsight (bundled in Redis Stack) | <http://localhost:8001> | Runs in the Redis container |
-| PostgreSQL | `localhost:5432` | `postgres_data` |
+| PostgreSQL | Internal: `postgres:5432` | `postgres_data` |
 | pgAdmin | <http://localhost:8081> | `pgadmin_data` |
-| Kafka broker | `localhost:9092` | `kafka_data` |
+| Kafka broker | Internal: `kafka:19092` | `kafka_data` |
 | Kafka UI (Kafbat) | <http://localhost:8082> | Reads the Kafka broker |
 
 Set these values in `backend/userservice/.env`, substituting the Redis and PostgreSQL passwords chosen in the root `.env`:
@@ -43,11 +47,11 @@ REDIS_URL=redis://:YOUR_URL_ENCODED_REDIS_PASSWORD@localhost:6379
 DATABASE_URL=postgresql://irctc_user:YOUR_URL_ENCODED_PASSWORD@localhost:5432/irctc_users?schema=public
 ```
 
-If you change database names, usernames, or published ports in the root `.env`, update the service URLs to match. URL-encode special characters in passwords when building connection URLs. Choose a Redis password without spaces because Redis Stack passes `REDIS_ARGS` as command arguments.
+The existing service `.env` URLs may retain localhost for optional host-run development. In Docker, Compose overrides the URL hosts with service DNS names while preserving credentials, database names, and query parameters. If database names or credentials change, update the URLs accordingly. URL-encode special characters in passwords when building connection URLs. Choose a Redis password without spaces because Redis Stack passes `REDIS_ARGS` as command arguments.
 
 Log in to pgAdmin with `PGADMIN_DEFAULT_EMAIL` and `PGADMIN_DEFAULT_PASSWORD`. Register a server using host `postgres`, port `5432`, maintenance database `irctc_users`, username `irctc_user`, and the PostgreSQL password from the root `.env`. Inside Docker, pgAdmin connects using the Compose service name, rather than the host's published port.
 
-The `redis` service uses `redis/redis-stack`, which includes both the Redis server and RedisInsight, following the [official Redis Stack Docker setup](https://redis.io/docs/latest/operate/oss_and_stack/install/archive/install-stack/docker/). The same container publishes `6379:6379` for Redis and `8001:8001` for the GUI. Open <http://localhost:8001> and connect using host `redis`, port `6379`, and `REDIS_PASSWORD` from the root `.env`. The GUI's host port can be changed with `REDISINSIGHT_PORT`. Redis persistence is enabled with AOF and the `redis_data` volume.
+The `redis` service uses `redis/redis-stack`, which includes both the Redis server and RedisInsight, following the [official Redis Stack Docker setup](https://redis.io/docs/latest/operate/oss_and_stack/install/archive/install-stack/docker/). The default stack publishes only `8001:8001` for its GUI; Redis port 6379 stays inside Docker. Open <http://localhost:8001> and connect using host `redis`, port `6379`, and `REDIS_PASSWORD` from the root `.env`. The GUI's host port can be changed with `REDISINSIGHT_PORT`. Redis persistence is enabled with AOF and the `redis_data` volume.
 
 After replacing the previous separate RedisInsight service, apply the updated Compose file with `docker compose up -d --remove-orphans`.
 
@@ -62,16 +66,54 @@ Stop the infrastructure with `docker compose down`; named volumes retain the dat
 
 Volume locations and container settings follow the official [PostgreSQL image](https://hub.docker.com/_/postgres), [pgAdmin container](https://www.pgadmin.org/docs/pgadmin4/9.18/container_deployment.html), and [Redis Docker](https://redis.io/tutorials/operate/orchestration/docker/) documentation.
 
-## User service
+## Docker network boundaries
 
-Start the user service:
+The default `compose.yaml` runs the application and infrastructure together. It publishes gateway port `3000` and local GUI ports `8001`, `8081`, and `8082`. Userservice `3001`, notificationservice `3002`, PostgreSQL `5432`, Redis `6379`, and Kafka `9092` are not published to the host. `EXPOSE` in a Dockerfile documents an internal port; it does not publish it.
 
-```sh
-cd backend/userservice
-npm start
+| Network | Members | Purpose |
+| --- | --- | --- |
+| `application` | Gateway, userservice, notificationservice | App communication and outbound access for Google/Gmail |
+| `data` (`internal: true`) | App services, PostgreSQL, Redis, Kafka, migration/init jobs, admin tools | Private datastore and broker traffic |
+| `tools` | Redis Stack, pgAdmin, Kafka UI | Locally published management interfaces |
+
+The gateway routes to `http://userservice:3001`; gateway and userservice connect to `redis:6379`, and the user/notification services use `kafka:19092`. PostgreSQL is `postgres:5432`. Service DNS names replace fixed container IPs. The user service accepts forwarding headers only with the shared gateway key, and Compose forces `REQUIRE_GATEWAY=true`. Its trusted-proxy range is `uniquelocal` for Docker private addresses; unsigned requests have forwarding headers removed and are rejected except for `/health`. Access JWT and active-session validation run once in the gateway. It replaces client identity headers with verified user/session IDs. Userservice authenticates the gateway key and reads that identity through `backend/shared/gatewayIdentity.js`; it does not reverify access JWTs or look up the session on protected requests. Userservice still issues tokens, verifies/rotates refresh tokens, and revokes sessions. Protected routes require trusted gateway identity even when direct public requests are enabled for host development.
+
+Application containers retain outbound access for Google signing keys and Gmail SMTP. Datastores are attached to the internal network. GUI bindings use `GUI_BIND_ADDRESS` (loopback by default), independently of `DOCKER_BIND_ADDRESS` for the gateway. Publish the gateway only when deploying; GUI tools are intended for local development/administration.
+
+Each app has a Dockerfile using the service's own package lock. Linux dependencies are installed inside the image, and shared source is copied into the build. The root `.dockerignore` excludes `.env` files, host `node_modules`, Git metadata, tests, and local tooling folders. Runtime secrets enter through `env_file`, not image layers. Containers run as the `node` user. The notification migration job creates its dedicated database/role, applies SQL migrations, and imports existing Redis markers once. Bootstrap admin credentials are provided only to that one-shot job. A separate userservice image target includes Prisma CLI for the one-shot migration job; the runtime target prunes development dependencies.
+
+`userservice-migrate` runs `prisma migrate deploy` after PostgreSQL is healthy. Userservice waits for that job, Redis, and Kafka topic initialization. The gateway waits for userservice, and all three Node.js containers have health checks. Existing named volumes and account data are retained when containers are recreated.
+
+The helper `backend/shared/serviceUrls.js` lets Compose replace only Redis/PostgreSQL host and internal port using `REDIS_HOST` / `REDIS_INTERNAL_PORT` and `DATABASE_HOST` / `DATABASE_INTERNAL_PORT`. URL credentials, paths, and query parameters are preserved, so the same ignored `.env` files continue to support host-run development.
+
+## Optional host-run development
+
+For running Node.js services and tests directly on Windows, explicitly enable loopback database/broker ports using the override. Stop the containerized app stack first to prevent duplicate publishers/workers and a port-3000 conflict:
+
+```powershell
+docker compose down
+docker compose -f compose.yaml -f compose.host.yaml up -d redis postgres kafka kafka-init pgadmin kafka-ui
 ```
 
-Use `npm run dev` to start Nodemon for automatic restarts during development. The server runs at http://localhost:3001, with a health endpoint at `/health`.
+Then run `npm run dev` in each service folder using the existing host `.env` files. Host mode uses `localhost:3001` for userservice, localhost Redis/PostgreSQL/broker URLs, and the development `REQUIRE_GATEWAY` setting. Apply migrations from the host userservice folder if needed. This override is for local debugging/testing; the default Docker stack keeps those ports unpublished. Switch back with:
+
+```powershell
+docker compose -f compose.yaml -f compose.host.yaml down
+docker compose up -d --build
+```
+
+For container-only diagnostics:
+
+```powershell
+docker compose ps -a
+docker compose logs -f apigateway userservice notificationservice
+docker compose exec userservice node -e "fetch('http://localhost:3001/health').then(r=>r.text()).then(console.log)"
+docker compose exec notificationservice node -e "fetch('http://localhost:3002/ready').then(r=>r.text()).then(console.log)"
+```
+
+## User service
+
+The default Docker workflow starts this service with `docker compose up -d --build`. It listens on internal port 3001; clients use the API gateway on port 3000. Inspect it with `docker compose logs -f userservice`. For host-run development, enable `compose.host.yaml` as described above, then run `npm run dev` in `backend/userservice`.
 
 The user service loads `backend/userservice/.env` through `config/index.js`. Copy `.env.example` to `.env` when setting up another checkout. Supported settings are `PORT` (default `3001`), `NODE_ENV` (default `development`), and `LOG_LEVEL` (default `info`). Existing environment variables take priority over `.env` values.
 
@@ -85,7 +127,7 @@ The HTTP server waits for Redis and Kafka during startup. The terminal logs `Red
 
 Run `npm run prisma:generate` after changing `prisma/schema.prisma`, and `npm run prisma:validate` to validate the schema. The `User` model maps to the `users` table and includes a UUID, first name, last name, unique email, optional password hash, email verification flag, and creation/update timestamps. A null password hash allows for future Google authentication; password-based signup must still require a password and store its hash. Normalize emails with the same lowercase-and-trim rule used by the OTP helpers before storing or querying them. Set `isEmailVerified` only after successful server-side verification. OTP records remain in Redis.
 
-The initial `init_users` migration creates the `users` table and its unique email index, with a nullable password hash for future Google authentication. It has been applied to the local development database. For another database, run `npx prisma migrate deploy` from `backend/userservice` to apply the checked-in migrations, then run `npm run prisma:generate`. For future development schema changes, create a migration with `npx prisma migrate dev --name <change_name>`. The HTTP server does not yet require PostgreSQL during startup.
+The initial `init_users` migration creates the `users` table and its unique email index, with a nullable password hash for future Google authentication. It has been applied to the local development database. For another database, run `npx prisma migrate deploy` from `backend/userservice` to apply the checked-in migrations, then run `npm run prisma:generate`. For future development schema changes, create a migration with `npx prisma migrate dev --name <change_name>`. Compose waits for PostgreSQL and the one-shot `userservice-migrate` container before starting the HTTP service.
 
 This JavaScript/CommonJS service uses the supported `prisma-client-js` generator with Prisma 7 and the PostgreSQL driver adapter. This generator is deprecated; the newer `prisma-client` generator outputs TypeScript and requires a different build setup.
 
@@ -162,7 +204,7 @@ The `accessToken` cookie lasts 15 minutes and has path `/`. The `refreshToken` c
 
 `ACCESS_TOKEN_SECRET` and `REFRESH_TOKEN_SECRET` in the service `.env` must be separate random secrets, each at least 32 characters long. Local setup includes generated values. JWTs use HS256 with pinned algorithm, issuer, audience, token type, and expiry checks. Tokens contain user/session IDs, rather than passwords or profile data.
 
-Redis stores one `userservice:session:<sessionId>` record per login, containing the user ID and a SHA-256 hash of the current refresh token. Refresh atomically replaces that hash and renews the seven-day session lifetime. Replaying a previously rotated, signed refresh token revokes that entire session. Serialize frontend refresh requests: simultaneous use of one refresh token is treated as reuse and requires a new login. Existing access tokens otherwise remain valid until expiry while their Redis session is active. Logout and refresh-token replay revoke access immediately for subsequent requests through `requireAuth`; Redis must be available for protected requests. Separate logins have independent sessions.
+Redis stores one `userservice:session:<sessionId>` record per login, containing the user ID and a SHA-256 hash of the current refresh token. Refresh atomically replaces that hash and renews the seven-day session lifetime. Replaying a previously rotated, signed refresh token revokes that entire session. Serialize frontend refresh requests: simultaneous use of one refresh token is treated as reuse and requires a new login. Existing access tokens otherwise remain valid until expiry while their Redis session is active. Logout and refresh-token replay revoke access immediately for subsequent requests through the gateway authentication middleware; Redis must be available for protected requests. Separate logins have independent sessions.
 
 Password and Google login also cache the public profile under `userservice:profile:<userId>` for 12 hours (43,200 seconds). The cache contains only ID, first/last names, email, verification flag, and creation/update timestamps. Password hashes, Google identity IDs, tokens, and session data are excluded. `/me` validates the access token and Redis session first, then reads this profile cache; a miss, expired entry, or malformed entry falls back to PostgreSQL and repopulates the cache. Reads do not extend its TTL. Profile cache errors fall back to the database where possible; authentication still depends on Redis sessions. Login and successful refresh overwrite the profile with current database values, and logout clears it. Other active sessions remain usable and repopulate the shared profile when needed. Existing keys retain their previous TTL until login, successful refresh, or cache repopulation writes them again.
 
@@ -170,7 +212,7 @@ Password and Google login also cache the public profile under `userservice:profi
 
 Login allows 20 requests per IP per 15 minutes; refresh and logout each allow 60. No PostgreSQL schema changes are required for sessions.
 
-In Postman, send `POST http://localhost:3001/api/v1/auth/login` with a registered user's credentials:
+In Postman, send `POST http://localhost:3000/api/v1/auth/login` with a registered user's credentials:
 
 ```json
 {
@@ -182,7 +224,7 @@ In Postman, send `POST http://localhost:3001/api/v1/auth/login` with a registere
 Postman stores the response cookies in its cookie jar. Keep cookies enabled and use the same hostname for `GET /api/v1/auth/me`, `POST /api/v1/auth/refresh`, and `POST /api/v1/auth/logout`. Refresh and logout need no JSON body. Inspect cookies through Postman's Cookies control. For the browser frontend, include cookies explicitly:
 
 ```javascript
-await fetch('http://localhost:3001/api/v1/auth/login', {
+await fetch('http://localhost:3000/api/v1/auth/login', {
   method: 'POST',
   credentials: 'include',
   headers: { 'Content-Type': 'application/json' },
@@ -196,11 +238,11 @@ Run `npm run test:login` for cookie/token tests. `npm test` runs authentication,
 
 This integration uses the GIS Sign in with Google JavaScript button and a backend ID-token verification endpoint. Google's official `google-auth-library` checks the signature, issuer, expiry, and configured client audience. A five-minute, one-use Redis challenge and HTTP-only browser cookie bind the ID token's nonce to the browser. Only successfully verified credentials can create an account or issue the application's existing access/refresh cookies. Google account identity is stored in the optional unique `User.googleId` field using Google's stable `sub` value. The `add_google_identity` migration has been applied locally.
 
-Set up a Web application OAuth client in Google Cloud / Google Auth Platform, following the [official GIS setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid). Configure branding and the audience; if using External/Testing, add the Google accounts you will test with. For the included backend-hosted test page, add these Authorized JavaScript origins:
+Set up a Web application OAuth client in Google Cloud / Google Auth Platform, following the [official GIS setup guide](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid). Configure branding and the audience; if using External/Testing, add the Google accounts you will test with. For the test page through the gateway, add these Authorized JavaScript origins:
 
 ```text
 http://localhost
-http://localhost:3001
+http://localhost:3000
 ```
 
 If a future frontend runs on `http://localhost:5173`, add that origin too. This implementation uses the GIS popup JavaScript callback and sends the credential using fetch. It requires `GOOGLE_CLIENT_ID`; no authorization-code redirect URI or Google client secret is used for this flow. The Gmail App Password used for OTP email sending is separate.
@@ -211,7 +253,7 @@ Add your web client ID to `backend/userservice/.env`:
 GOOGLE_CLIENT_ID=your_web_client_id.apps.googleusercontent.com
 ```
 
-Start the infrastructure with `docker compose up -d`, run `npm run dev` in `backend/userservice`, and open <http://localhost:3001/auth/google-test>. The development-only page loads the official GIS SDK, fetches a challenge, initializes the button with its nonce, and submits the ID token as `credential`. It provides one Continue with Google button, email/password sign-in, missing-name completion for new users, checking `/me`, and logout. Google tokens are kept in page memory only. The page and assets are not served when `NODE_ENV=production`.
+Run `docker compose up -d --build`, add `http://localhost:3000` to the Google client Authorized JavaScript origins, and open <http://localhost:3000/auth/google-test>. The development-only page loads the official GIS SDK, fetches a challenge, initializes the button with its nonce, and submits the ID token as `credential`. It provides one Continue with Google button, email/password sign-in, missing-name completion for new users, checking `/me`, and logout. Google tokens are kept in page memory only. The page and assets are not served when `NODE_ENV=production`.
 
 | Method | Route under `/api/v1/auth` | Purpose |
 | --- | --- | --- |
@@ -230,7 +272,7 @@ Run `npm run test:google` for Google integration tests, or `npm test` for the fu
 
 ## Kafka notification service
 
-The Compose stack uses a single Apache Kafka broker/controller in KRaft mode, with persistent storage and no ZooKeeper. Kafka listens on `localhost:9092` for Node.js services running on the host and `kafka:19092` for Docker containers. Kafbat UI connects through the internal listener and is available at <http://localhost:8082>. `KAFKA_PORT`, `KAFKA_ADVERTISED_HOST`, and `KAFKA_UI_PORT` are root `.env` settings. Update both services' `KAFKA_BROKERS` if the external port changes. This local setup uses plaintext transport and loopback-bound published ports; a deployed Kafka cluster needs its own authenticated, encrypted configuration. See the [Apache Docker guide](https://hub.docker.com/r/apache/kafka) and [Kafbat setup](https://ui.docs.kafbat.io/overview/getting-started).
+The Compose stack uses a single Apache Kafka broker/controller in KRaft mode, with persistent storage and no ZooKeeper. Kafka listens on `kafka:19092` for Docker services. The optional host-development override also publishes `localhost:9092`. Kafbat UI connects through the internal listener and is available at <http://localhost:8082>. `KAFKA_PORT`, `KAFKA_ADVERTISED_HOST`, and `KAFKA_UI_PORT` are root `.env` settings. Update both services' `KAFKA_BROKERS` if the external port changes. This local setup uses plaintext transport and loopback-bound published ports; a deployed Kafka cluster needs its own authenticated, encrypted configuration. See the [Apache Docker guide](https://hub.docker.com/r/apache/kafka) and [Kafbat setup](https://ui.docs.kafbat.io/overview/getting-started).
 
 `kafka-init` creates these topics after Kafka becomes healthy. It exits successfully after initialization; it is not a continuously running service.
 
@@ -263,15 +305,15 @@ sequenceDiagram
   Notifications->>Gmail: Send welcome email
 ```
 
-The user service alone generates and verifies signup OTPs; the notification service does not access userservice OTP keys or the users database. Its Redis keys use the `notificationservice:` prefix for delivery deduplication and temporary processing locks. The same Redis instance is shared locally, with separate key ownership. The welcome event is created only for a new account, including Google signup; repeat login and attaching Google to an existing account do not create another welcome event.
+The user service alone generates and verifies signup OTPs; the notification service does not access userservice OTP keys or the users database. It owns a separate `irctc_notifications` PostgreSQL database and `processed_events` table for durable delivery history and processing leases. Its runtime does not use Redis. The welcome event is created only for a new account, including Google signup; repeat login and attaching Google to an existing account do not create another welcome event.
 
 `withWelcomeEvent()` uses Prisma nested writes to commit the account and welcome event in one PostgreSQL transaction. A background publisher polls pending rows once a second, publishes with Kafka acknowledgement, then sets `publishedAt`. Kafka failures retain the event and retry with exponential backoff up to 60 seconds. A crash after Kafka accepts the event but before PostgreSQL is updated can republish the same event ID. Published rows are retained for inspection; add a retention job when the project needs one.
 
-The notification service consumes with group `irctc-email-notifications-v1`, including retained backlog on its first run. Each event gets up to three SMTP attempts with backoff. Accepted messages have a seven-day Redis deduplication marker and stable email Message-ID. Malformed events and exhausted delivery failures produce sanitized dead-letter metadata; the original email content, OTP, and raw SMTP errors are not copied into the DLQ. Unknown infrastructure failures leave the Kafka offset uncommitted for retry. An offset is committed only after successful handling or acknowledged dead-letter publication. DLQ records are diagnostic; there is no automatic redrive endpoint.
+The notification service consumes with group `irctc-email-notifications-v1`, including retained backlog on its first run. Each event gets up to three SMTP attempts with backoff. Accepted messages have a durable PostgreSQL `sent` record and stable email Message-ID. Unique event IDs and renewable five-minute processing leases prevent concurrent delivery. Status writes are retried three times without repeating accepted SMTP sends. Crashed workers can be recovered after lease expiry. Records are retained until explicitly archived or deleted. Malformed events and exhausted delivery failures produce sanitized dead-letter metadata; the original email content, OTP, and raw SMTP errors are not copied into the DLQ. Unknown infrastructure failures leave the Kafka offset uncommitted for retry. An offset is committed only after successful handling or acknowledged dead-letter publication. DLQ records are diagnostic; there is no automatic redrive endpoint.
 
-Delivery is **at least once**. SMTP acceptance followed by a crash before Redis records success can produce a duplicate email on retry. The deduplication marker reduces duplicates but cannot make Gmail delivery exactly once. SMTP success also does not prove inbox delivery. OTP requests are acknowledged only after broker publication; a process crash between Redis reservation and publication may leave a cooldown without an email, so requesting again after the cooldown recovers.
+Delivery is **at least once**. SMTP acceptance followed by a crash before PostgreSQL records success can produce a duplicate email on retry. The deduplication marker reduces duplicates but cannot make Gmail delivery exactly once. SMTP success also does not prove inbox delivery. OTP requests are acknowledged only after broker publication; a process crash between Redis reservation and publication may leave a cooldown without an email, so requesting again after the cooldown recovers.
 
-For a new checkout, copy each service's `.env.example` to `.env`. Configure Gmail only in `backend/notificationservice/.env`. Copy the correct `REDIS_URL` into both services and set the same independently generated `NOTIFICATION_ENCRYPTION_KEY` in both files:
+For a new checkout, copy each service's `.env.example` to `.env`. Configure Gmail only in `backend/notificationservice/.env`. Set userservice and gateway Redis URLs to the local Redis credentials. Notificationservice uses its own `DATABASE_URL`; its `REDIS_URL` is used only to import legacy processed markers during migration. Set the same independently generated `NOTIFICATION_ENCRYPTION_KEY` in user and notification service files:
 
 ```powershell
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
@@ -279,74 +321,47 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 
 The encryption key is separate from `OTP_SECRET` and JWT secrets. Keep it stable while queued OTP events are pending; a mismatched key prevents decryption. Both service configs default to `KAFKA_BROKERS=localhost:9092` and `KAFKA_NOTIFICATION_TOPIC=irctc.notifications.v1`. The notification config also supplies `KAFKA_DLQ_TOPIC` and its stable consumer group ID. Do not change the group ID simply to restart the worker, as a fresh group replays retained events.
 
-Run the infrastructure, then each service in its own terminal:
-
-```powershell
-# Terminal 1 — repository root
-docker compose up -d
-
-# Terminal 2
-cd E:\desktop\IRCTC\backend\userservice
-npm ci
-npx prisma migrate deploy
-npm run prisma:generate
-npm run dev
-
-# Terminal 3
-cd E:\desktop\IRCTC\backend\notificationservice
-npm ci
-npm run dev
-```
-
-The user API remains at <http://localhost:3001>. The notification service exposes <http://localhost:3002/health> for liveness and <http://localhost:3002/ready> for Redis/Kafka consumer readiness; neither exposes email-sending operations. Startup logs connection and service status. Delivery logs contain event IDs and types, not email addresses, OTPs, or credentials.
-
-Test with the existing Postman signup routes. Request `POST /api/v1/auth/signup/otp` and expect `202` with `message: "Verification email queued"`, then use the emailed code in `POST /api/v1/auth/signup`. A welcome email follows successful creation. A first Google signup also queues a welcome. If the worker is stopped, events wait in Kafka; start it within five minutes to deliver an OTP before expiry. Watch topics and consumer lag in Kafka UI, and inspect failed event metadata in the DLQ when necessary.
-
-Run `npm test` in userservice and then notificationservice, with infrastructure running and the normal user service stopped. User-service tests cover the transactional outbox and a real Kafka producer/consumer pipeline with mocked SMTP, while notification-service tests cover templates, encryption, expiry, retries, malformed events, and deduplication. No test sends live email.
-
-## Manual test of the complete workflow
-
-Your existing local `.env` files are configured. Keep them when restarting; copying the example files over them would replace credentials. The root `.env` configures Docker, `backend/userservice/.env` configures the API, and `backend/notificationservice/.env` contains Gmail SMTP credentials. Both services must use the same `NOTIFICATION_ENCRYPTION_KEY` and Kafka topic, and their Redis URLs must match the local Docker Redis password. These are different environment files with different responsibilities.
-
-Start from stopped services using three PowerShell terminals. `docker compose up -d` starts infrastructure only; the two Node.js applications require their own commands.
-
-**Terminal 1: infrastructure**
+Start the entire application with:
 
 ```powershell
 cd E:\desktop\IRCTC
-docker compose up -d
+docker compose up -d --build
+docker compose logs -f apigateway userservice notificationservice
+```
+
+The public client API is <http://localhost:3000>. Userservice and notificationservice health endpoints are internal; use `docker compose ps` or execute a health request inside their containers. Startup logs connection and service status. Delivery logs contain event IDs and types, not email addresses, OTPs, or credentials.
+
+Test with the existing Postman signup routes. Request `POST /api/v1/auth/signup/otp` and expect `202` with `message: "Verification email queued"`, then use the emailed code in `POST /api/v1/auth/signup`. A welcome email follows successful creation. A first Google signup also queues a welcome. If the worker is stopped, events wait in Kafka; start it within five minutes to deliver an OTP before expiry. Watch topics and consumer lag in Kafka UI, and inspect failed event metadata in the DLQ when necessary.
+
+Run `npm test` in userservice and then notificationservice, with infrastructure running, the notification SQL migration applied, and the normal user service stopped. User-service pipeline tests need notificationservice dependencies installed. User-service tests cover the transactional outbox and a real Kafka producer/consumer pipeline with mocked SMTP, while notification-service tests cover templates, encryption, expiry, retries, malformed events, and deduplication. No test sends live email.
+
+## Manual test of the complete workflow
+
+Your existing local `.env` files are configured. Keep them when restarting; copying the example files over them would replace credentials. The root `.env` configures Docker, `backend/userservice/.env` configures the user API, `backend/notificationservice/.env` contains Gmail SMTP credentials, and `backend/apigateway/.env` configures routing and gateway authentication. User and notification services must use the same `NOTIFICATION_ENCRYPTION_KEY` and Kafka topic. Gateway and user services must share `ACCESS_TOKEN_SECRET` and a separate `GATEWAY_SHARED_SECRET`; the user/gateway Redis URLs must match the local Docker Redis password. Notificationservice has a separate database URL and role; its legacy Redis URL is only for migration.
+
+Start the complete stack from the repository root:
+
+```powershell
+cd E:\desktop\IRCTC
+docker compose up -d --build
 docker compose ps -a
 ```
 
-Wait for Redis, PostgreSQL, and Kafka to be healthy. `kafka-init` should show `Exited (0)` after creating/checking topics. Kafka UI and pgAdmin should be running.
+Redis, PostgreSQL, Kafka, userservice, notificationservice, and apigateway should become healthy. `kafka-init`, `userservice-migrate`, and `notificationservice-migrate` exit with code 0 after their initialization work. Open <http://localhost:3000/ready> and expect `status: "ready"`.
 
-**Terminal 2: notification service**
-
-```powershell
-cd E:\desktop\IRCTC\backend\notificationservice
-npm ci
-npm run dev
-```
-
-Leave the terminal running. Open <http://localhost:3002/ready> and expect HTTP `200` with `status: "ready"`.
-
-**Terminal 3: user service**
+Watch the application logs in another terminal:
 
 ```powershell
-cd E:\desktop\IRCTC\backend\userservice
-npm ci
-npx prisma migrate deploy
-npm run prisma:generate
-npm run dev
+docker compose logs -f apigateway userservice notificationservice
 ```
 
-Leave this terminal running too. Open <http://localhost:3001/health> and expect HTTP `200` with `status: "ok"`. Dependency installation and Prisma setup are included for a fresh checkout; routine restarts only need `npm run dev` in each service folder after starting Docker.
+Use gateway port `3000` for the Postman requests below. Userservice port 3001 and notification port 3002 are internal-only.
 
 **Postman: request a real OTP**
 
 Use Body → raw → JSON, which sets `Content-Type: application/json`. Replace the placeholder with an inbox you control that is not already registered. Existing emails return `409`.
 
-`POST http://localhost:3001/api/v1/auth/signup/otp`
+`POST http://localhost:3000/api/v1/auth/signup/otp`
 
 ```json
 { "email": "your-new-email@gmail.com" }
@@ -362,7 +377,7 @@ The API stores the OTP digest in Redis and publishes an encrypted OTP event. The
 
 **Postman: create the account**
 
-`POST http://localhost:3001/api/v1/auth/signup`
+`POST http://localhost:3000/api/v1/auth/signup`
 
 ```json
 {
@@ -378,7 +393,7 @@ Use the same email as the OTP request, replace `123456` with the received code, 
 
 **Postman: login and session**
 
-`POST http://localhost:3001/api/v1/auth/login`
+`POST http://localhost:3000/api/v1/auth/login`
 
 ```json
 {
@@ -391,25 +406,25 @@ Use the password chosen during signup. Expect HTTP `200` and `accessToken`/`refr
 
 | Request | Body | Expected result |
 | --- | --- | --- |
-| `GET http://localhost:3001/api/v1/auth/me` | None | `200`, your user profile |
-| `POST http://localhost:3001/api/v1/auth/refresh` | None | `200`, rotated cookies |
-| `POST http://localhost:3001/api/v1/auth/logout` | None | `200`, cookies cleared and session revoked |
-| `GET http://localhost:3001/api/v1/auth/me` after logout | None | `401` |
+| `GET http://localhost:3000/api/v1/auth/me` | None | `200`, your user profile |
+| `POST http://localhost:3000/api/v1/auth/refresh` | None | `200`, rotated cookies |
+| `POST http://localhost:3000/api/v1/auth/logout` | None | `200`, cookies cleared and session revoked |
+| `GET http://localhost:3000/api/v1/auth/me` after logout | None | `401` |
 
 **Google signup/sign-in**
 
-Open <http://localhost:3001/auth/google-test> and choose Continue with Google. A new Google account creates a user and queues one welcome email. An existing Google identity or matching verified Gmail/Workspace account signs in to the existing user and does not send another welcome. Google signup does not require the email OTP endpoint. The browser and Postman have separate cookie jars, so use the page's Check /me button to inspect the browser session. In browser DevTools, expand Application → Cookies → the localhost origin to inspect the two HttpOnly cookies.
+Open <http://localhost:3000/auth/google-test> and choose Continue with Google. A new Google account creates a user and queues one welcome email. An existing Google identity or matching verified Gmail/Workspace account signs in to the existing user and does not send another welcome. Google signup does not require the email OTP endpoint. The browser and Postman have separate cookie jars, so use the page's Check /me button to inspect the browser session. In browser DevTools, expand Application → Cookies → the localhost origin to inspect the two HttpOnly cookies.
 
 **Inspect the workflow**
 
 | Tool | URL | What to inspect |
 | --- | --- | --- |
 | Kafka UI | <http://localhost:8082> | `irctc.notifications.v1` messages and notification consumer lag |
-| RedisInsight | <http://localhost:8001> | OTP digest/cooldown, authentication sessions, and notification deduplication keys |
-| pgAdmin | <http://localhost:8081> | `users` and `notification_outbox`; successful publication sets `publishedAt` |
+| RedisInsight | <http://localhost:8001> | OTP digest/cooldown, authentication sessions, and profile caches |
+| pgAdmin | <http://localhost:8081> | `irctc_users`: `users` and `notification_outbox`; `irctc_notifications`: `processed_events` |
 
 A healthy signup produces one OTP email, one new user, one welcome event, and one welcome email. The DLQ should remain empty during a successful workflow. SMTP logs say `Email accepted by provider`; check the actual inbox to confirm receipt. Logs do not print OTPs or email contents.
 
-To see Kafka queueing naturally, stop only the notification service with Ctrl+C, request an OTP, then restart that service within five minutes. The API should still return `202`, and the worker should deliver the queued email after restarting. When finished, stop both Node.js terminals with Ctrl+C, then run `docker compose down` from the repository root. This retains the named Docker volumes and existing accounts for the next start.
+To see Kafka queueing naturally, run `docker compose stop notificationservice`, request an OTP, then run `docker compose start notificationservice` within five minutes. The API should still return `202`, and the worker should deliver the queued email after restarting. When finished, run `docker compose down` from the repository root. This retains the named Docker volumes and existing accounts for the next start.
 
 

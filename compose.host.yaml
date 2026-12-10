@@ -1,0 +1,18 @@
+# Optional host-development mode. Start only infrastructure with this override;
+# the default compose.yaml keeps database/broker ports unpublished.
+services:
+  redis:
+    ports:
+      - "${GUI_BIND_ADDRESS:-127.0.0.1}:${REDIS_PORT:-6379}:6379"
+  postgres:
+    ports:
+      - "${GUI_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    networks:
+      - data
+      - tools
+  kafka:
+    ports:
+      - "${GUI_BIND_ADDRESS:-127.0.0.1}:${KAFKA_PORT:-9092}:9092"
+    networks:
+      - data
+      - tools

@@ -19,6 +19,8 @@ const { publishPendingWelcomeEvents } = require('../events/welcomeOutbox');
 const { sendSignupOtp, signup } = require('../controllers/auth.controller');
 const errorHandler = require('../middleware/errorHandler');
 const { createEmailHandler } = require('../../notificationservice/services/email');
+const { pool: notificationPool } = require('../../notificationservice/config/database');
+const { createProcessedEventStore } = require('../../notificationservice/services/processedEvents');
 const { createNotificationConsumer } = require('../../notificationservice/consumers/notifications');
 const { WELCOME_EMAIL, notificationEvent } = require('../../shared/notifications');
 
@@ -36,6 +38,8 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
   let server;
   let baseUrl;
   let failing = false;
+  let databaseOffline = false;
+  let blockedClaims = 0;
 
   before(async () => {
     logger.silent = true;
@@ -53,8 +57,12 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
     server = app.listen(0);
     await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
     baseUrl = `http://localhost:${server.address().port}`;
+    const store = createProcessedEventStore(notificationPool);
     const handleEmail = createEmailHandler({
-      redisClient, config: { ...config, gmailUser: 'test@gmail.com', emailFromName: 'IRCTC Demo' }, logger,
+      eventStore: { ...store, claim: async event => {
+        if (databaseOffline) { blockedClaims += 1; throw new Error('Simulated database outage'); }
+        return store.claim(event);
+      } }, config: { ...config, gmailUser: 'test@gmail.com', emailFromName: 'IRCTC Demo' }, logger,
       wait: async () => {},
       mailer: { sendMail: async (message) => {
         if (failing) throw new Error('Private SMTP response with secrets');
@@ -84,7 +92,8 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
       const hash = createHash('sha256').update(email).digest('hex');
       return [`userservice:signup-otp:{${hash}}:code`, `userservice:signup-otp:{${hash}}:cooldown`];
     });
-    keys.push(...[...events].flatMap((id) => [`notificationservice:processed:${id}`, `notificationservice:lock:${id}`]));
+    if (events.size) await notificationPool.query('DELETE FROM processed_events WHERE event_id = ANY($1::uuid[])', [[...events]]);
+    await notificationPool.end();
     if (keys.length) await redisClient.del(keys);
     await admin.deleteGroups([groupId, dlqGroup]);
     await admin.deleteTopics({ topics: [config.notificationTopic, dlqTopic] });
@@ -136,6 +145,26 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
       return partitions[0].offset === offsets[0].offset;
     }, 'duplicate event acknowledgement');
     assert.equal(messages.length, 2);
+    const { rows: [processed] } = await notificationPool.query('SELECT status FROM processed_events WHERE event_id = $1', [row.id]);
+    assert.equal(processed.status, 'sent');
+  });
+
+  it('leaves a database-blocked event pending and resumes delivery after recovery', async () => {
+    const event = notificationEvent(WELCOME_EMAIL, { email: 'database-recovery-test@example.com', firstName: 'Recovery', userId: randomUUID() });
+    events.add(event.id);
+    const count = messages.length;
+    databaseOffline = true;
+    try {
+      await notifications.publishNotification(event);
+      await until(() => blockedClaims > 0, 'database outage observed');
+      assert.equal(messages.length, count);
+      assert.equal(failures.some(failure => failure.eventId === event.id), false);
+    } finally { databaseOffline = false; }
+    await until(() => messages.length === count + 1, 'delivery after database recovery');
+    await until(async () => {
+      const { rows: [row] } = await notificationPool.query('SELECT status FROM processed_events WHERE event_id = $1', [event.id]);
+      return row?.status === 'sent';
+    }, 'durable sent status after recovery');
   });
 
   it('dead-letters failed delivery without copying the recipient or SMTP details', async () => {

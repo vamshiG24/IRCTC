@@ -1,6 +1,6 @@
 const config = require('./index');
 
-const allowedOrigins = new Set([config.frontendOrigin, config.apiOrigin]);
+const allowedOrigins = new Set([config.frontendOrigin, config.apiOrigin, config.gatewayOrigin]);
 
 const corsOptions = {
   credentials: true,

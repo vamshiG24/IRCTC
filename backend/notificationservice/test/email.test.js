@@ -4,26 +4,28 @@ const { before, after, beforeEach, describe, it } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const config = require('../config');
 const logger = require('../config/logger');
-const { redisClient, connectRedis } = require('../config/redis');
+const { pool, checkDatabase } = require('../config/database');
+const { createProcessedEventStore } = require('../services/processedEvents');
+const { importLegacyMarkers } = require('../scripts/migrate');
 const { createEmailHandler, NotificationError } = require('../services/email');
 const { OTP_EMAIL, WELCOME_EMAIL, notificationEvent, encryptOtp } = require('../../shared/notifications');
 
-describe('notification email delivery with Redis and stubbed SMTP', () => {
+describe('notification email delivery with PostgreSQL and stubbed SMTP', () => {
   const eventIds = [];
   const settings = { ...config, gmailUser: 'test@gmail.com', notificationEncryptionKey: 'b'.repeat(64) };
+  const eventStore = createProcessedEventStore(pool);
   let messages;
   let mailer;
   let handle;
-  before(async () => { logger.silent = true; await connectRedis(); });
+  before(async () => { logger.silent = true; await checkDatabase(); });
   beforeEach(() => {
     messages = [];
     mailer = { sendMail: async (message) => { messages.push(message); return { accepted: [message.to] }; } };
-    handle = createEmailHandler({ redisClient, mailer, config: settings, logger, wait: async () => {} });
+    handle = createEmailHandler({ eventStore, mailer, config: settings, logger, wait: async () => {} });
   });
   after(async () => {
-    const keys = eventIds.flatMap((id) => [`notificationservice:processed:${id}`, `notificationservice:lock:${id}`]);
-    if (keys.length) await redisClient.del(keys);
-    if (redisClient.isOpen) redisClient.destroy();
+    if (eventIds.length) await pool.query('DELETE FROM processed_events WHERE event_id = ANY($1::uuid[])', [eventIds]);
+    await pool.end();
   });
   function event(type = WELCOME_EMAIL) {
     const id = randomUUID();
@@ -74,14 +76,17 @@ describe('notification email delivery with Redis and stubbed SMTP', () => {
     assert.equal(attempts, 3);
     assert.equal(new Set(messages.map((message) => message.messageId)).size, 1);
   });
-  it('raises a sanitized delivery error after three failures and releases the lock', async () => {
+  it('records a sanitized failure after three attempts and releases the database lease', async () => {
     const input = event();
     let attempts = 0;
     mailer.sendMail = async () => { attempts += 1; throw new Error('secret password and message'); };
     await assert.rejects(handle(input), (error) => error instanceof NotificationError && error.code === 'EMAIL_DELIVERY_FAILED' && !error.message.includes('secret'));
     assert.equal(attempts, 3);
-    assert.equal(await redisClient.exists(`notificationservice:processed:${input.id}`), 0);
-    assert.equal(await redisClient.exists(`notificationservice:lock:${input.id}`), 0);
+    const { rows: [row] } = await pool.query('SELECT * FROM processed_events WHERE event_id = $1', [input.id]);
+    assert.equal(row.status, 'failed');
+    assert.equal(row.last_error_code, 'EMAIL_DELIVERY_FAILED');
+    assert.equal(row.lease_owner, null);
+    assert.equal(JSON.stringify(row).includes('secret'), false);
   });
   it('does not treat SMTP rejection as success', async () => {
     const input = event();
@@ -126,17 +131,100 @@ describe('notification email delivery with Redis and stubbed SMTP', () => {
     await assert.rejects(handle(input), (error) => error.code === 'INVALID_OTP_EXPIRY');
     assert.equal(messages.length, 0);
   });
-  it('does not retry SMTP when recording a successful delivery fails', async () => {
+  it('leaves processing pending after three failed status writes without resending SMTP', async () => {
     const input = event();
-    const failingRedis = Object.create(redisClient);
-    failingRedis.exists = (...args) => redisClient.exists(...args);
-    failingRedis.eval = (...args) => redisClient.eval(...args);
-    failingRedis.set = async (key, ...args) => {
-      if (key.startsWith('notificationservice:processed:')) throw new Error('Redis unavailable');
-      return redisClient.set(key, ...args);
-    };
-    const handler = createEmailHandler({ redisClient: failingRedis, mailer, config: settings, logger });
-    await assert.rejects(handler(input), /Redis unavailable/);
+    let writes = 0;
+    const failingStore = { ...eventStore, finish: async () => { writes += 1; throw new Error('Database unavailable'); } };
+    const handler = createEmailHandler({ eventStore: failingStore, mailer, config: settings, logger, wait: async () => {} });
+    await assert.rejects(handler(input), /Database unavailable/);
+    assert.equal(writes, 3);
     assert.equal(messages.length, 1);
+    const { rows: [row] } = await pool.query('SELECT status FROM processed_events WHERE event_id = $1', [input.id]);
+    assert.equal(row.status, 'processing');
+  });
+
+  it('retries only status persistence after SMTP acceptance and then skips redelivery', async () => {
+    const input = event();
+    let writes = 0;
+    const recoveringStore = { ...eventStore, finish: async (...args) => {
+      if (++writes < 3) throw new Error('Temporary database outage');
+      return eventStore.finish(...args);
+    } };
+    const handler = createEmailHandler({ eventStore: recoveringStore, mailer, config: settings, logger, wait: async () => {} });
+    assert.deepEqual(await handler(input), { status: 'sent' });
+    assert.equal(writes, 3);
+    assert.equal(messages.length, 1);
+    const restarted = createEmailHandler({ eventStore: createProcessedEventStore(pool), mailer, config: settings, logger });
+    assert.deepEqual(await restarted(input), { status: 'duplicate' });
+    assert.equal(messages.length, 1);
+  });
+
+  it('handles a lost SQL acknowledgement after success without sending again', async () => {
+    const input = event();
+    let writes = 0;
+    const store = { ...eventStore, finish: async (...args) => {
+      await eventStore.finish(...args);
+      if (++writes === 1) throw new Error('SQL acknowledgement lost');
+    } };
+    const handler = createEmailHandler({ eventStore: store, mailer, config: settings, logger, wait: async () => {} });
+    assert.deepEqual(await handler(input), { status: 'sent' });
+    assert.equal(writes, 2);
+    assert.equal(messages.length, 1);
+  });
+
+  it('never sends if PostgreSQL cannot claim the event', async () => {
+    const store = { ...eventStore, claim: async () => { throw new Error('Database unavailable'); } };
+    const handler = createEmailHandler({ eventStore: store, mailer, config: settings, logger });
+    await assert.rejects(handler(event()), /Database unavailable/);
+    assert.equal(messages.length, 0);
+  });
+
+  it('recovers an expired lease after a worker crash and rejects the old owner', async () => {
+    const input = event();
+    const old = await eventStore.claim(input);
+    await pool.query("UPDATE processed_events SET lease_until = NOW() - INTERVAL '1 second' WHERE event_id = $1", [input.id]);
+    const recovered = await eventStore.claim(input);
+    assert.notEqual(recovered.owner, old.owner);
+    await assert.rejects(eventStore.finish(input.id, old.owner, 'sent'), /lease lost/);
+    await eventStore.finish(input.id, recovered.owner, 'sent');
+    const { rows: [row] } = await pool.query('SELECT * FROM processed_events WHERE event_id = $1', [input.id]);
+    assert.equal(row.attempts, 2);
+    assert.equal(row.status, 'sent');
+    assert.ok(row.processed_at);
+    assert.equal(row.lease_until, null);
+  });
+
+  it('renews the database lease and allows retry of a failed event', async () => {
+    const input = event();
+    const first = await eventStore.claim(input);
+    await eventStore.renew(input.id, first.owner);
+    await eventStore.finish(input.id, first.owner, 'failed', 'EMAIL_DELIVERY_FAILED');
+    assert.deepEqual(await handle(input), { status: 'sent' });
+    const { rows: [row] } = await pool.query('SELECT attempts, last_error_code FROM processed_events WHERE event_id = $1', [input.id]);
+    assert.equal(row.attempts, 2);
+    assert.equal(row.last_error_code, null);
+  });
+
+  it('imports existing Redis sent/expired markers once and prevents their redelivery', async () => {
+    const sent = event();
+    const expired = event(OTP_EMAIL);
+    const entries = new Map([
+      ['notificationservice:processed:' + sent.id, 'sent'],
+      ['notificationservice:processed:' + expired.id, 'expired'],
+      ['notificationservice:processed:invalid', 'sent'],
+    ]);
+    const legacyRedis = { scanIterator: async function* () { yield [...entries.keys()]; }, get: async key => entries.get(key) };
+    const name = 'legacy_redis_test_' + randomUUID();
+    const client = await pool.connect();
+    try {
+      assert.equal(await importLegacyMarkers(client, legacyRedis, { name }), 2);
+      assert.equal(await importLegacyMarkers(client, legacyRedis, { name }), 0);
+      assert.deepEqual(await handle(sent), { status: 'duplicate' });
+      assert.deepEqual(await handle(expired), { status: 'duplicate' });
+      assert.equal(messages.length, 0);
+    } finally {
+      await client.query('DELETE FROM notification_migrations WHERE name = $1', [name]);
+      client.release();
+    }
   });
 });

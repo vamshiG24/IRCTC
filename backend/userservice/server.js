@@ -13,6 +13,7 @@ const { encryptionKey } = require('../shared/notifications');
 const reqLogger = require('./middleware/reqLogger');
 const errorHandler = require('./middleware/errorHandler');
 const authRoutes = require('./routes/auth.route');
+const gatewayContext = require('./middleware/gatewayContext');
 
 const app = express();
 const port = config.port;
@@ -20,6 +21,8 @@ let server;
 let stopWelcomePublisher;
 let stopping = false;
 
+app.set('trust proxy', config.gatewayTrustedProxy);
+app.use(gatewayContext);
 app.use(reqLogger);
 app.use(helmet());
 app.use(cors(corsOptions));
@@ -49,6 +52,9 @@ function handleStartupError(error) {
 }
 
 async function startServer() {
+  if (config.requireGateway && (!config.gatewaySharedSecret || config.gatewaySharedSecret.length < 32)) {
+    throw new Error('Set GATEWAY_SHARED_SECRET before requiring gateway access');
+  }
   encryptionKey(config.notificationEncryptionKey);
   await connectRedis();
   await connectKafka();

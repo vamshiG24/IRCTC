@@ -55,22 +55,21 @@ function issueTokens(userId, sessionId) {
   };
 }
 
-function verifyToken(token, type) {
+function verifyRefreshToken(token) {
   validateSecrets();
   if (typeof token !== 'string' || !token || token.length > 4096) {
-    throw authError(`Missing or invalid ${type} token`);
+    throw authError('Missing or invalid refresh token');
   }
   try {
-    const secret = type === 'access' ? config.accessTokenSecret : config.refreshTokenSecret;
-    const claims = jwt.verify(token, secret, { algorithms: ['HS256'], issuer: ISSUER, audience: AUDIENCE });
-    if (typeof claims !== 'object' || claims.tokenType !== type ||
+    const claims = jwt.verify(token, config.refreshTokenSecret, { algorithms: ['HS256'], issuer: ISSUER, audience: AUDIENCE });
+    if (!claims || typeof claims !== 'object' || claims.tokenType !== 'refresh' ||
         !UUID.test(claims.sub) || !UUID.test(claims.sid) || !UUID.test(claims.jti) ||
         !Number.isInteger(claims.exp)) {
       throw new Error('Invalid token claims');
     }
     return claims;
   } catch {
-    throw authError(`Invalid or expired ${type} token`);
+    throw authError('Invalid or expired refresh token');
   }
 }
 
@@ -85,7 +84,7 @@ async function createSession(userId) {
 }
 
 async function rotateSession(refreshToken) {
-  const claims = verifyToken(refreshToken, 'refresh');
+  const claims = verifyRefreshToken(refreshToken);
   const tokens = issueTokens(claims.sub, claims.sid);
   await connectRedis();
   const result = await redisClient.eval(ROTATE_REFRESH, {
@@ -101,14 +100,6 @@ async function rotateSession(refreshToken) {
   return tokens;
 }
 
-async function assertActiveSession(claims) {
-  await connectRedis();
-  const stored = await redisClient.get(sessionKey(claims.sid));
-  if (!stored || JSON.parse(stored).userId !== claims.sub) {
-    throw authError('Session expired or revoked. Please log in again');
-  }
-}
-
 async function revokeSession(sessionId) {
   await connectRedis();
   await redisClient.del(sessionKey(sessionId));
@@ -116,5 +107,5 @@ async function revokeSession(sessionId) {
 
 module.exports = {
   ACCESS_TOKEN_SECONDS, REFRESH_TOKEN_SECONDS,
-  createSession, rotateSession, verifyToken, assertActiveSession, revokeSession,
+  createSession, rotateSession, verifyRefreshToken, revokeSession,
 };

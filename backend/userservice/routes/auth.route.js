@@ -1,7 +1,7 @@
 const express = require('express');
 const { sendSignupOtp, signup, login, refresh, logout, me } = require('../controllers/auth.controller');
 const createAuthRateLimiter = require('../middleware/authRateLimit');
-const requireAuth = require('../middleware/requireAuth');
+const { requireGatewayUser } = require('../../shared/gatewayIdentity');
 const trustedOrigin = require('../middleware/trustedOrigin');
 const { googleChallenge, googleLogin } = require('../controllers/google.controller');
 
@@ -14,7 +14,7 @@ router.post('/signup', createAuthRateLimiter('signup', 20), signup);
 router.post('/login', createAuthRateLimiter('login', 20), login);
 router.post('/refresh', createAuthRateLimiter('refresh', 60), refresh);
 router.post('/logout', createAuthRateLimiter('logout', 60), logout);
-router.get('/me', requireAuth, me);
+router.get('/me', requireGatewayUser, me);
 router.get('/google/challenge', createAuthRateLimiter('google-challenge', 30), googleChallenge);
 router.post('/google', createAuthRateLimiter('google-login', 20), googleLogin);
 

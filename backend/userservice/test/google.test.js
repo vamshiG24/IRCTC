@@ -20,7 +20,7 @@ const { corsOptions } = require('../config/cors');
 const { googleChallenge, googleLogin } = require('../controllers/google.controller');
 const authRoutes = require('../routes/auth.route');
 const { login, refresh, logout, me } = require('../controllers/auth.controller');
-const requireAuth = require('../middleware/requireAuth');
+const gatewayAuth = require('./helpers/gatewayAuth');
 const trustedOrigin = require('../middleware/trustedOrigin');
 const errorHandler = require('../middleware/errorHandler');
 
@@ -58,8 +58,8 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     app.use('/api/v1/auth/routing', authRoutes);
     app.post('/api/v1/auth/login', login);
     app.post('/api/v1/auth/refresh', refresh);
-    app.post('/api/v1/auth/logout', logout);
-    app.get('/api/v1/auth/me', requireAuth, me);
+    app.post('/api/v1/auth/logout', gatewayAuth({ config, redisClient, optional: true }), logout);
+    app.get('/api/v1/auth/me', gatewayAuth({ config, redisClient }), me);
     app.use(errorHandler);
     server = app.listen(0);
     await new Promise((resolve, reject) => {

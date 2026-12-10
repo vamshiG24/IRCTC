@@ -2,7 +2,7 @@ const argon2 = require('argon2');
 const { randomBytes } = require('node:crypto');
 const prisma = require('../config/prisma');
 const { sendOtp, verifyOtp, normalizeEmail } = require('../utils/email');
-const { createSession, rotateSession, verifyToken, revokeSession } = require('../utils/tokens');
+const { createSession, rotateSession, verifyRefreshToken, revokeSession } = require('../utils/tokens');
 const { setAuthCookies, clearAuthCookies } = require('../utils/authCookies');
 const { withWelcomeEvent } = require('../events/welcomeOutbox');
 const { publicUserFields, cacheUserProfile, getUserProfile, invalidateUserProfile } = require('../utils/userProfile');
@@ -124,7 +124,7 @@ async function login(req, res, next) {
 async function refresh(req, res, next) {
   try {
     const token = req.cookies?.refreshToken;
-    const claims = verifyToken(token, 'refresh');
+    const claims = verifyRefreshToken(token);
     const user = await prisma.user.findUnique({ where: { id: claims.sub }, select: publicUserFields });
     if (!user || !user.isEmailVerified) {
       await invalidateUserProfile(claims.sub);
@@ -145,17 +145,16 @@ async function refresh(req, res, next) {
 async function logout(req, res, next) {
   try {
     let claims;
-    for (const type of ['refresh', 'access']) {
-      try {
-        claims = verifyToken(req.cookies?.[`${type}Token`], type);
-        break;
-      } catch (error) {
-        if (error.statusCode !== 401) throw error;
-      }
+    try {
+      claims = verifyRefreshToken(req.cookies?.refreshToken);
+    } catch (error) {
+      if (error.statusCode !== 401) throw error;
     }
-    if (claims) {
-      await revokeSession(claims.sid);
-      await invalidateUserProfile(claims.sub);
+    const identity = claims ? { userId: claims.sub, sessionId: claims.sid } :
+      (req.gatewayVerified ? req.auth : undefined);
+    if (identity) {
+      await revokeSession(identity.sessionId);
+      await invalidateUserProfile(identity.userId);
     }
     clearAuthCookies(res);
     return res.status(200).json({ message: 'Logged out successfully' });

@@ -29,7 +29,13 @@ function createNotificationConsumer({ kafka, config, handleEmail, logger }) {
             catch { throw new NotificationError('INVALID_JSON'); }
             await handleEmail(event, heartbeat);
           } catch (error) {
-            if (!(error instanceof NotificationError)) throw error;
+            if (!(error instanceof NotificationError)) {
+              // KafkaJS restarts consumers only for retriable failures. Do not
+              // dead-letter DB outages or busy leases, and keep the offset pending.
+              const retry = new Error('Notification processing temporarily unavailable');
+              retry.retriable = true;
+              throw retry;
+            }
             // Do not copy emails, OTPs, or raw SMTP errors into the DLQ.
             const record = {
               id: randomUUID(), eventId: typeof event?.id === 'string' && /^[a-f0-9-]{36}$/i.test(event.id) ? event.id : null,
