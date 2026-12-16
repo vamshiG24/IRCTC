@@ -95,3 +95,15 @@ POST http://localhost:3000/api/v1/auth/logout
 ```
 
 Run `npm test` with Redis available and userservice dependencies installed. The real-authentication test additionally needs PostgreSQL through `DATABASE_URL`; it creates a uniquely named account, does not publish notification events, and cleans up its account/cache/session records. Set `DATABASE_URL` to a separate migrated test database to isolate test accounts from development. Tests cover proxy bodies/cookies, token validation, revocation, origin/IP spoofing, rate limits, bounded requests, circuit opening/recovery, and real userservice login/refresh/logout. SMTP is never invoked.
+
+## Admin service
+
+Admin routes under `/api/v1/admin` are allowlisted for stations, trains, routes, schedules, coach-types, and compositions. The gateway validates JWT/session identity, queries userservice’s private authorization endpoint for the current database role, and forwards only verified `ADMIN` identity. Client role headers/claims are ignored. Missing authentication returns 401, normal users 403, and unavailable role authorization 503. Userservice owns roles; the gateway has no direct database access. Role revocation affects subsequent requests without token expiry.
+
+`ADMIN_SERVICE_URL` defaults to `http://localhost:3003`; Compose sets `http://adminservice:3003`. Adminservice uses an independent circuit breaker; readiness checks both upstream services. Port 3003 stays private. See the [admin API guide](../adminservice/API.md) for role bootstrap, endpoints, and Postman requests.
+
+## Search service
+
+Inventory runs privately at `INVENTORY_SERVICE_URL` (host default `http://localhost:3005`, Compose `http://inventoryservice:3005`). Public, rate-limited reads are `GET /api/v1/inventory/availability`, `/runs/:id`, and `/runs/:id/availability`. `POST /api/v1/inventory/runs/:id/cancel` requires the same live ADMIN role authorization as catalogue writes. Inventory has a separate circuit breaker/readiness check and trusts gateway identity without duplicating access-token verification. See the [inventory guide](../inventoryservice/README.md).
+
+`SEARCH_SERVICE_URL` defaults to `http://localhost:3004`; Compose uses `http://searchservice:3004`. GET station autocomplete (`/stations`), combined station/city suggestions (`/locations`), train search (`/trains`), and train details under `/api/v1/search` are public but rate-limited. Suggestions tolerate small spelling errors; train search accepts station codes or city selection values from autocomplete. POST `/api/v1/search/reindex` reuses the same current-role ADMIN authorization middleware as admin APIs. Search has an independent circuit breaker; gateway readiness checks its `/ready` endpoint. Its private service verifies the gateway key but does not repeat JWT verification. See the [search guide](../searchservice/README.md).

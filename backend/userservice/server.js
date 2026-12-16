@@ -38,6 +38,7 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'userservice' });
 });
 
+app.use('/internal', require('./routes/internal.route'));
 app.use('/api/v1/auth', authRoutes);
 
 if (config.nodeEnv !== 'production') {

@@ -8,7 +8,7 @@ const REQUEST_HEADERS = new Set([
 ]);
 const HOP_HEADERS = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
 
-function createUserServiceProxy({ config, logger }) {
+function createUserServiceProxy({ config, logger, serviceName = 'User service' }) {
   const target = new URL(config.userServiceUrl);
   const transport = target.protocol === 'https:' ? https : http;
   const agent = new transport.Agent({ keepAlive: true, maxSockets: config.upstreamMaxConcurrent });
@@ -58,7 +58,7 @@ function createUserServiceProxy({ config, logger }) {
   }
 
   const breaker = new CircuitBreaker(requestUpstream, {
-    name: 'userservice', timeout: false,
+    name: serviceName, timeout: false,
     errorThresholdPercentage: config.circuitErrorThresholdPercent,
     volumeThreshold: config.circuitMinRequests,
     resetTimeout: config.circuitResetTimeoutMs,
@@ -68,7 +68,7 @@ function createUserServiceProxy({ config, logger }) {
     errorFilter: (error) => error.code === 'ABORT_ERR',
   });
   for (const event of ['open', 'halfOpen', 'close']) breaker.on(event, () => {
-    logger.warn('User service circuit changed', { state: event });
+    logger.warn(serviceName+' circuit changed', { state: event });
   });
 
   function state() { return breaker.opened ? 'open' : breaker.halfOpen ? 'half-open' : 'closed'; }
@@ -100,6 +100,7 @@ function createUserServiceProxy({ config, logger }) {
     if (req.auth) {
       headers['x-user-id'] = req.auth.userId;
       headers['x-session-id'] = req.auth.sessionId;
+      if(req.auth.role==='ADMIN') headers['x-user-role']='ADMIN';
     }
     headers['x-forwarded-for'] = req.ip;
     headers['x-forwarded-proto'] = req.protocol;
@@ -115,19 +116,28 @@ function createUserServiceProxy({ config, logger }) {
       const unavailable = ['EOPENBREAKER', 'ESEMLOCKED'].includes(error.code);
       const status = unavailable ? 503 : error.code === 'ETIMEDOUT' ? 504 : 502;
       if (unavailable) res.set('Retry-After', String(Math.ceil(config.circuitResetTimeoutMs / 1000)));
-      logger.warn('User service request failed', { requestId: req.requestId, statusCode: status, circuit: state() });
-      res.status(status).json({ error: { message: status === 504 ? 'User service timed out' : 'User service is temporarily unavailable' } });
+      logger.warn(serviceName+' request failed', { requestId: req.requestId, statusCode: status, circuit: state() });
+      res.status(status).json({ error: { message: status === 504 ? serviceName+' timed out' : serviceName+' is temporarily unavailable' } });
     } finally { res.removeListener('close', cancel); }
   }
 
   async function checkHealth() {
     try {
-      const result = await requestUpstream({ method: 'GET', path: '/health', headers: { 'x-gateway-key': config.gatewaySharedSecret }, timeoutMs: Math.min(2000, config.upstreamTimeoutMs) });
+      const result = await requestUpstream({ method: 'GET', path: config.upstreamHealthPath || '/health', headers: { 'x-gateway-key': config.gatewaySharedSecret }, timeoutMs: Math.min(2000, config.upstreamTimeoutMs) });
       return result.status === 200;
     } catch { return false; }
   }
+  async function authorization(req) {
+    const controller=new AbortController();
+    const cancel=()=>controller.abort();req.once('aborted',cancel);
+    try {
+      return await breaker.fire({method:'GET',path:'/internal/auth/authorization',signal:controller.signal,headers:{
+        'x-gateway-key':config.gatewaySharedSecret,'x-user-id':req.auth.userId,'x-session-id':req.auth.sessionId,'x-request-id':req.requestId,
+      }});
+    } finally {req.removeListener('aborted',cancel);}
+  }
   function close() { breaker.shutdown(); agent.destroy(); }
-  return { middleware, state, checkHealth, close, breaker };
+  return { middleware, state, checkHealth, authorization, close, breaker };
 }
 
 module.exports = { createUserServiceProxy };

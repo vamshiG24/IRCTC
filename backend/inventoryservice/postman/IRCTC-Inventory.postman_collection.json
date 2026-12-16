@@ -1,0 +1,10 @@
+{
+ "info":{"name":"IRCTC Inventory APIs","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json","description":"Set real schedule/date/stop selections from Search. Cancellation requires an ADMIN login cookie. No holds or booking write API is exposed in this phase."},
+ "variable":[{"key":"baseUrl","value":"http://localhost:3000"},{"key":"scheduleId","value":""},{"key":"originDate","value":"2026-12-21"},{"key":"fromSequence","value":"1"},{"key":"toSequence","value":"3"},{"key":"runId","value":""},{"key":"runRevision","value":"1"}],
+ "item":[
+  {"name":"Check live segment availability","request":{"method":"GET","url":"{{baseUrl}}/api/v1/inventory/availability?scheduleId={{scheduleId}}&originDate={{originDate}}&fromSequence={{fromSequence}}&toSequence={{toSequence}}"},"event":[{"listen":"test","script":{"type":"text/javascript","exec":["if (pm.response.code === 200) { const run = pm.response.json().data; pm.collectionVariables.set('runId', run.runId); pm.collectionVariables.set('runRevision', run.revision); }"]}}]},
+  {"name":"Get run stops and coaches","request":{"method":"GET","url":"{{baseUrl}}/api/v1/inventory/runs/{{runId}}"}},
+  {"name":"Check sleeper segment availability","request":{"method":"GET","url":"{{baseUrl}}/api/v1/inventory/runs/{{runId}}/availability?fromSequence={{fromSequence}}&toSequence={{toSequence}}&classCode=SL"}},
+  {"name":"Cancel future run (ADMIN, changes data)","request":{"method":"POST","url":"{{baseUrl}}/api/v1/inventory/runs/{{runId}}/cancel","header":[{"key":"Content-Type","value":"application/json"}],"body":{"mode":"raw","raw":"{\n  \"expectedRevision\": {{runRevision}},\n  \"reason\": \"Train cancelled for this operating date\"\n}","options":{"raw":{"language":"json"}}}}}
+ ]
+}

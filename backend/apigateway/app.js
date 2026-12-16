@@ -8,6 +8,10 @@ const requestContext = require('./middleware/requestContext');
 const trustedOrigin = require('./middleware/trustedOrigin');
 const errorHandler = require('./middleware/errorHandler');
 const userRoutes = require('./routes/userRoutes');
+const adminRoutes = require('./routes/adminRoutes');
+const searchRoutes = require('./routes/searchRoutes');
+const inventoryRoutes = require('./routes/inventoryRoutes');
+const requireAdmin = require('./middleware/requireAdmin');
 const sanitizeHeaders = require('./middleware/sanitizeHeaders');
 const { createUserServiceProxy } = require('./services/userServiceProxy');
 
@@ -31,12 +35,19 @@ function createApp({ config, redisClient, logger, rateLimitPrefix = 'apigateway:
   
   const proxy = createUserServiceProxy({ config, logger });
   app.locals.userProxy = proxy;
+  const adminProxy=createUserServiceProxy({config:{...config,userServiceUrl:config.adminServiceUrl},logger,serviceName:'Admin service'});
+  app.locals.adminProxy=adminProxy;
+  const searchProxy=createUserServiceProxy({config:{...config,userServiceUrl:config.searchServiceUrl,upstreamHealthPath:'/ready'},logger,serviceName:'Search service'});
+  app.locals.searchProxy=searchProxy;
+  const inventoryProxy=createUserServiceProxy({config:{...config,userServiceUrl:config.inventoryServiceUrl,upstreamHealthPath:'/ready'},logger,serviceName:'Inventory service'});
+  app.locals.inventoryProxy=inventoryProxy;
   app.get('/', (req, res) => res.json({ message: 'IRCTC API gateway is running', service: 'apigateway' }));
   app.get('/health', (req, res) => res.json({ status: 'ok', service: 'apigateway' }));
   app.get('/ready', async (req, res) => {
-    const upstreamHealthy = redisClient.isReady && proxy.state() !== 'open' && await proxy.checkHealth();
+    const upstreamHealthy = redisClient.isReady && proxy.state() !== 'open' && adminProxy.state() !== 'open' &&
+      await proxy.checkHealth() && await adminProxy.checkHealth() && searchProxy.state()!=='open' && await searchProxy.checkHealth() && inventoryProxy.state()!=='open' && await inventoryProxy.checkHealth();
     const ready = Boolean(upstreamHealthy);
-    res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'unavailable', service: 'apigateway', userserviceCircuit: proxy.state() });
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'unavailable', service: 'apigateway', userserviceCircuit: proxy.state(), adminserviceCircuit: adminProxy.state(), searchserviceCircuit: searchProxy.state(), inventoryserviceCircuit:inventoryProxy.state() });
   });
   app.use((req, res, next) => redisClient.isReady ? next() : res.status(503).json({ error: { message: 'Gateway authentication and rate limiting are temporarily unavailable' } }));
   app.use(rateLimit({ redisClient, prefix: `${rateLimitPrefix}global:`, windowMs: config.rateLimitWindowMs, limit: config.rateLimitMax }));
@@ -50,6 +61,10 @@ function createApp({ config, redisClient, logger, rateLimitPrefix = 'apigateway:
   // Preserve JSON/form bytes exactly, including Google credentials, for the downstream parser.
   app.use(express.raw({ type: () => true, limit: '64kb' }));
   const authLimiter = rateLimit({ redisClient, prefix: `${rateLimitPrefix}auth:`, windowMs: config.authRateLimitWindowMs, limit: config.authRateLimitMax });
+  const authorizeAdmin=requireAdmin({authenticate:requireAuth({config,redisClient}),userProxy:proxy});
+  app.use(searchRoutes({authorizeAdmin,searchProxy}));
+  app.use(inventoryRoutes({authorizeAdmin,inventoryProxy}));
+  app.use(adminRoutes({authorizeAdmin,adminProxy}));
   app.use(userRoutes({
     config, authenticate: requireAuth({ config, redisClient }),
     optionalAuthenticate: requireAuth({ config, redisClient, optional: true }), authLimiter, proxy,

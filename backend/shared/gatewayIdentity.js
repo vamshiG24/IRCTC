@@ -14,7 +14,7 @@ function createGatewayContext(config) {
       Buffer.byteLength(provided) === Buffer.byteLength(expected) &&
       timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
     if (!trusted) {
-      for (const header of [...FORWARDED_HEADERS, 'x-user-id', 'x-session-id', 'x-request-id']) delete req.headers[header];
+      for (const header of [...FORWARDED_HEADERS, 'x-user-id', 'x-session-id', 'x-user-role', 'x-request-id']) delete req.headers[header];
       if (config.requireGateway && req.path !== '/health') {
         return res.status(403).json({ error: { message: 'Use the API gateway to access this service' } });
       }
@@ -27,6 +27,8 @@ function createGatewayContext(config) {
     const sessionId = req.get('X-Session-ID');
     if (typeof userId === 'string' && UUID.test(userId) && typeof sessionId === 'string' && UUID.test(sessionId)) {
       req.auth = { userId, sessionId };
+      const role = req.get('X-User-Role');
+      if (['USER', 'ADMIN'].includes(role)) req.auth.role = role;
     }
     return next();
   };
@@ -39,4 +41,11 @@ function requireGatewayUser(req, res, next) {
   return next();
 }
 
-module.exports = { createGatewayContext, requireGatewayUser };
+function requireGatewayAdmin(req, res, next) {
+  return requireGatewayUser(req, res, () => {
+    if (req.auth.role !== 'ADMIN') return res.status(403).json({ error: { message: 'Admin access is required' } });
+    return next();
+  });
+}
+
+module.exports = { createGatewayContext, requireGatewayUser, requireGatewayAdmin };

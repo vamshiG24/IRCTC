@@ -1,0 +1,290 @@
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PublicationStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum TrainStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum TrainType {
+  EXPRESS
+  SUPERFAST
+  PASSENGER
+  INTERCITY
+  SUBURBAN
+  OTHER
+}
+
+enum Weekday {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+enum ServiceClass {
+  SLEEPER             @map("SL")
+  AC_3_TIER           @map("3A")
+  AC_2_TIER           @map("2A")
+  AC_FIRST_CLASS      @map("1A")
+  AC_CHAIR_CAR        @map("CC")
+  SECOND_SITTING      @map("2S")
+  EXECUTIVE_CHAIR_CAR @map("EC")
+  AC_3_TIER_ECONOMY   @map("3E")
+}
+
+enum SeatType {
+  LOWER
+  MIDDLE
+  UPPER
+  SIDE_LOWER
+  SIDE_UPPER
+  SEAT
+}
+
+enum AdminEntityType {
+  STATION
+  TRAIN
+  ROUTE
+  SCHEDULE
+  COACH_TYPE
+  TRAIN_COMPOSITION
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  PUBLISH
+  ARCHIVE
+  DEACTIVATE
+  DELETE
+}
+
+model Station {
+  id        String      @id @default(uuid()) @db.Uuid
+  code      String      @unique @db.VarChar(10)
+  name      String      @db.VarChar(150)
+  city      String      @db.VarChar(100)
+  state     String      @db.VarChar(100)
+  timezone  String      @default("Asia/Kolkata") @db.VarChar(64)
+  isActive  Boolean     @default(true) @map("is_active")
+  revision  Int         @default(1)
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  stops     RouteStop[]
+
+  @@index([city, isActive])
+  @@map("stations")
+}
+
+model Train {
+  id           String             @id @default(uuid()) @db.Uuid
+  trainNumber  String             @unique @map("train_number") @db.VarChar(10)
+  name         String             @db.VarChar(150)
+  trainType    TrainType          @map("train_type")
+  status       TrainStatus        @default(ACTIVE)
+  revision     Int                @default(1)
+  createdAt    DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  compositions TrainComposition[]
+  schedules    TrainSchedule[]
+
+  @@index([status])
+  @@map("trains")
+}
+
+model Route {
+  id        String            @id @default(uuid()) @db.Uuid
+  routeCode String            @map("route_code") @db.VarChar(40)
+  name      String            @db.VarChar(150)
+  version   Int
+  status    PublicationStatus @default(DRAFT)
+  revision  Int               @default(1)
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  stops     RouteStop[]
+  schedules TrainSchedule[]
+
+  @@unique([routeCode, version])
+  @@index([status])
+  @@map("routes")
+}
+
+model RouteStop {
+  id                       String            @id @default(uuid()) @db.Uuid
+  routeId                  String            @map("route_id") @db.Uuid
+  stationId                String            @map("station_id") @db.Uuid
+  stopSequence             Int               @map("stop_sequence")
+  distanceFromOriginMeters Int               @map("distance_from_origin_meters")
+  createdAt                DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  route                    Route             @relation(fields: [routeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  station                  Station           @relation(fields: [stationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  timings                  TrainStopTiming[]
+
+  @@unique([routeId, stopSequence])
+  @@unique([id, routeId])
+  @@index([stationId])
+  @@map("route_stops")
+}
+
+model TrainSchedule {
+  id                  String            @id @default(uuid()) @db.Uuid
+  trainId             String            @map("train_id") @db.Uuid
+  routeId             String            @map("route_id") @db.Uuid
+  compositionId       String            @map("composition_id") @db.Uuid
+  version             Int
+  runningDays         Weekday[]         @map("running_days")
+  originDepartureTime DateTime          @map("origin_departure_time") @db.Time(0)
+  validFrom           DateTime          @map("valid_from") @db.Date
+  validUntil          DateTime?         @map("valid_until") @db.Date
+  status              PublicationStatus @default(DRAFT)
+  revision            Int               @default(1)
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+  train               Train             @relation(fields: [trainId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  route               Route             @relation(fields: [routeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  composition         TrainComposition  @relation(fields: [compositionId, trainId], references: [id, trainId], onDelete: Restrict, onUpdate: Restrict)
+  timings             TrainStopTiming[]
+
+  @@unique([trainId, version])
+  @@unique([id, routeId])
+  @@index([routeId])
+  @@index([compositionId, trainId])
+  @@index([status, validFrom, validUntil])
+  @@map("train_schedules")
+}
+
+model TrainStopTiming {
+  id                     String        @id @default(uuid()) @db.Uuid
+  scheduleId             String        @map("schedule_id") @db.Uuid
+  routeId                String        @map("route_id") @db.Uuid
+  routeStopId            String        @map("route_stop_id") @db.Uuid
+  arrivalOffsetMinutes   Int?          @map("arrival_offset_minutes")
+  departureOffsetMinutes Int?          @map("departure_offset_minutes")
+  createdAt              DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  schedule               TrainSchedule @relation(fields: [scheduleId, routeId], references: [id, routeId], onDelete: Restrict, onUpdate: Restrict)
+  routeStop              RouteStop     @relation(fields: [routeStopId, routeId], references: [id, routeId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([scheduleId, routeStopId])
+  @@index([scheduleId, routeId])
+  @@index([routeStopId, routeId])
+  @@map("train_stop_timings")
+}
+
+model CoachType {
+  id            String                  @id @default(uuid()) @db.Uuid
+  code          String                  @db.VarChar(40)
+  name          String                  @db.VarChar(100)
+  classCode     ServiceClass            @map("class_code")
+  layoutVersion Int                     @map("layout_version")
+  status        PublicationStatus       @default(DRAFT)
+  revision      Int                     @default(1)
+  createdAt     DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+  seats         CoachSeatTemplate[]
+  coaches       TrainCompositionCoach[]
+
+  @@unique([code, layoutVersion])
+  @@index([classCode, status])
+  @@map("coach_types")
+}
+
+model CoachSeatTemplate {
+  id          String    @id @default(uuid()) @db.Uuid
+  coachTypeId String    @map("coach_type_id") @db.Uuid
+  seatNumber  String    @map("seat_number") @db.VarChar(10)
+  seatType    SeatType  @map("seat_type")
+  isBookable  Boolean   @default(true) @map("is_bookable")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  coachType   CoachType @relation(fields: [coachTypeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([coachTypeId, seatNumber])
+  @@map("coach_seat_templates")
+}
+
+model TrainComposition {
+  id        String                  @id @default(uuid()) @db.Uuid
+  trainId   String                  @map("train_id") @db.Uuid
+  version   Int
+  status    PublicationStatus       @default(DRAFT)
+  revision  Int                     @default(1)
+  createdAt DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+  train     Train                   @relation(fields: [trainId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  coaches   TrainCompositionCoach[]
+  schedules TrainSchedule[]
+
+  @@unique([trainId, version])
+  @@unique([id, trainId])
+  @@index([status])
+  @@map("train_compositions")
+}
+
+model TrainCompositionCoach {
+  id            String           @id @default(uuid()) @db.Uuid
+  compositionId String           @map("composition_id") @db.Uuid
+  coachTypeId   String           @map("coach_type_id") @db.Uuid
+  coachCode     String           @map("coach_code") @db.VarChar(10)
+  position      Int
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  composition   TrainComposition @relation(fields: [compositionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  coachType     CoachType        @relation(fields: [coachTypeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([compositionId, coachCode])
+  @@unique([compositionId, position])
+  @@index([coachTypeId])
+  @@map("train_composition_coaches")
+}
+
+model AdminOutboxEvent {
+  eventId       String          @id @default(uuid()) @map("event_id") @db.Uuid
+  entityType    AdminEntityType @map("entity_type")
+  entityId      String          @map("entity_id") @db.Uuid
+  entityVersion Int             @map("entity_version")
+  eventType     String          @map("event_type") @db.VarChar(100)
+  schemaVersion Int             @default(1) @map("schema_version")
+  payload       Json            @db.JsonB
+  occurredAt    DateTime        @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  publishedAt   DateTime?       @map("published_at") @db.Timestamptz(3)
+  attempts      Int             @default(0)
+  nextAttemptAt DateTime        @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([entityType, entityId, entityVersion])
+  @@index([publishedAt, nextAttemptAt, occurredAt])
+  @@map("admin_outbox_events")
+}
+
+model AdminAuditLog {
+  id          String          @id @default(uuid()) @db.Uuid
+  actorUserId String          @map("actor_user_id") @db.Uuid
+  requestId   String?         @map("request_id") @db.Uuid
+  action      AuditAction
+  entityType  AdminEntityType @map("entity_type")
+  entityId    String          @map("entity_id") @db.Uuid
+  changes     Json            @db.JsonB
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@map("admin_audit_logs")
+}

@@ -6,6 +6,9 @@ Railway reservation project using JavaScript and Node.js for the backend.
 - `backend/`: contains independent microservices. Each service owns its Node.js package and dependencies.
 - `backend/userservice/`: Express server with Helmet and cookie-parser.
 - `backend/apigateway/`: client entry point with routing, JWT/session authentication, Redis rate limits, and a userservice circuit breaker.
+- `backend/searchservice/`: Elasticsearch-backed public train/station search, Kafka catalogue indexing, durable projection jobs, and private admin snapshot sync; see its [guide](backend/searchservice/README.md).
+- `backend/inventoryservice/`: dated train/coach/seat inventory, live segment availability, Kafka catalogue processing and availability outbox, and admin run cancellation; see its [guide](backend/inventoryservice/README.md).
+- `backend/adminservice/`: admin APIs for catalogue/timetables/coaches, with a dedicated PostgreSQL database, gateway admin-role authorization, and Kafka outbox publishing; see the [API guide](backend/adminservice/API.md).
 - `backend/notificationservice/`: Kafka consumer that sends OTP and welcome emails using Gmail/Nodemailer.
 - `backend/shared/`: notification contracts, OTP encryption, service URL helpers, and reusable gateway identity middleware; no shared database access.
 
@@ -26,7 +29,7 @@ docker compose up -d
 docker compose ps
 ```
 
-The [notification database guide](backend/notificationservice/README.md) covers processed-event storage, first-run migration, and inspecting delivery status in pgAdmin. The root `.env` supplies Docker Compose settings. Each Node.js service has its own `.env`; all real environment files are ignored by Git. The bind address and host ports are configurable; the template binds to the local computer only. Compose now starts all three Node.js services, performs migrations, and initializes Kafka topics. The optional host-run mode is described below.
+The [notification database guide](backend/notificationservice/README.md) covers processed-event storage, first-run migration, and inspecting delivery status in pgAdmin. The root `.env` supplies Docker Compose settings. Each Node.js service has its own `.env`; all real environment files are ignored by Git. The bind address and host ports are configurable; the template binds to the local computer only. Compose now starts all five Node.js services, performs migrations, and initializes Kafka topics. The optional host-run mode is described below.
 
 Keep the Compose project name `irctc` stable. Compose uses it to identify this project's containers and named volumes. Renaming it creates a separate stack and data volumes; an older running stack can then occupy the same published ports. Run `docker compose` commands from this project root to manage the existing stack.
 
@@ -34,6 +37,11 @@ Keep the Compose project name `irctc` stable. Compose uses it to identify this p
 | --- | --- | --- |
 | Redis Stack | Internal: `redis:6379` | `redis_data` |
 | API gateway | <http://localhost:3000> | Stateless |
+| Admin service | Internal: `adminservice:3003` | Dedicated `irctc_admin` database |
+| Search service | Internal: `searchservice:3004` | Dedicated `irctc_search` database |
+| Inventory service | Internal: `inventoryservice:3005` | Dedicated `irctc_inventory` database |
+| Elasticsearch | Internal: `elasticsearch:9200` | `elasticsearch_data` |
+| Kibana | <http://localhost:5601> | Saved objects in Elasticsearch |
 | RedisInsight (bundled in Redis Stack) | <http://localhost:8001> | Runs in the Redis container |
 | PostgreSQL | Internal: `postgres:5432` | `postgres_data` |
 | pgAdmin | <http://localhost:8081> | `pgadmin_data` |
@@ -68,11 +76,11 @@ Volume locations and container settings follow the official [PostgreSQL image](h
 
 ## Docker network boundaries
 
-The default `compose.yaml` runs the application and infrastructure together. It publishes gateway port `3000` and local GUI ports `8001`, `8081`, and `8082`. Userservice `3001`, notificationservice `3002`, PostgreSQL `5432`, Redis `6379`, and Kafka `9092` are not published to the host. `EXPOSE` in a Dockerfile documents an internal port; it does not publish it.
+The default `compose.yaml` runs the application and infrastructure together. It publishes gateway port `3000` and local GUI ports `8001`, `8081`, `8082`, and `5601`. Userservice `3001`, notificationservice `3002`, adminservice `3003`, searchservice `3004`, Elasticsearch `9200`, PostgreSQL `5432`, Redis `6379`, and Kafka `9092` are not published to the host. `EXPOSE` in a Dockerfile documents an internal port; it does not publish it.
 
 | Network | Members | Purpose |
 | --- | --- | --- |
-| `application` | Gateway, userservice, notificationservice | App communication and outbound access for Google/Gmail |
+| `application` | Gateway, userservice, adminservice, searchservice, notificationservice | App communication and outbound access for Google/Gmail |
 | `data` (`internal: true`) | App services, PostgreSQL, Redis, Kafka, migration/init jobs, admin tools | Private datastore and broker traffic |
 | `tools` | Redis Stack, pgAdmin, Kafka UI | Locally published management interfaces |
 
@@ -82,7 +90,7 @@ Application containers retain outbound access for Google signing keys and Gmail 
 
 Each app has a Dockerfile using the service's own package lock. Linux dependencies are installed inside the image, and shared source is copied into the build. The root `.dockerignore` excludes `.env` files, host `node_modules`, Git metadata, tests, and local tooling folders. Runtime secrets enter through `env_file`, not image layers. Containers run as the `node` user. The notification migration job creates its dedicated database/role, applies SQL migrations, and imports existing Redis markers once. Bootstrap admin credentials are provided only to that one-shot job. A separate userservice image target includes Prisma CLI for the one-shot migration job; the runtime target prunes development dependencies.
 
-`userservice-migrate` runs `prisma migrate deploy` after PostgreSQL is healthy. Userservice waits for that job, Redis, and Kafka topic initialization. The gateway waits for userservice, and all three Node.js containers have health checks. Existing named volumes and account data are retained when containers are recreated.
+`userservice-migrate` runs `prisma migrate deploy` after PostgreSQL is healthy. Userservice waits for that job, Redis, and Kafka topic initialization. The gateway waits for userservice, and all five Node.js containers have health checks. Existing named volumes and account data are retained when containers are recreated.
 
 The helper `backend/shared/serviceUrls.js` lets Compose replace only Redis/PostgreSQL host and internal port using `REDIS_HOST` / `REDIS_INTERNAL_PORT` and `DATABASE_HOST` / `DATABASE_INTERNAL_PORT`. URL credentials, paths, and query parameters are preserved, so the same ignored `.env` files continue to support host-run development.
 
@@ -347,7 +355,7 @@ docker compose up -d --build
 docker compose ps -a
 ```
 
-Redis, PostgreSQL, Kafka, userservice, notificationservice, and apigateway should become healthy. `kafka-init`, `userservice-migrate`, and `notificationservice-migrate` exit with code 0 after their initialization work. Open <http://localhost:3000/ready> and expect `status: "ready"`.
+Redis, PostgreSQL, Kafka, Elasticsearch, Kibana, userservice, adminservice, searchservice, notificationservice, and apigateway should become healthy. `kafka-init`, `userservice-migrate`, `notificationservice-migrate`, `adminservice-migrate`, and `searchservice-migrate` exit with code 0 after their initialization work. Open <http://localhost:3000/ready> and expect `status: "ready"`.
 
 Watch the application logs in another terminal:
 
@@ -421,10 +429,22 @@ Open <http://localhost:3000/auth/google-test> and choose Continue with Google. A
 | --- | --- | --- |
 | Kafka UI | <http://localhost:8082> | `irctc.notifications.v1` messages and notification consumer lag |
 | RedisInsight | <http://localhost:8001> | OTP digest/cooldown, authentication sessions, and profile caches |
-| pgAdmin | <http://localhost:8081> | `irctc_users`: `users` and `notification_outbox`; `irctc_notifications`: `processed_events` |
+| pgAdmin | <http://localhost:8081> | `irctc_users`: `users` and `notification_outbox`; `irctc_notifications`: `processed_events`; `irctc_admin`: catalogue/schedule/coach/audit/outbox models |
 
 A healthy signup produces one OTP email, one new user, one welcome event, and one welcome email. The DLQ should remain empty during a successful workflow. SMTP logs say `Email accepted by provider`; check the actual inbox to confirm receipt. Logs do not print OTPs or email contents.
 
 To see Kafka queueing naturally, run `docker compose stop notificationservice`, request an OTP, then run `docker compose start notificationservice` within five minutes. The API should still return `202`, and the worker should deliver the queued email after restarting. When finished, run `docker compose down` from the repository root. This retains the named Docker volumes and existing accounts for the next start.
 
 
+
+## Admin catalogue APIs
+
+Use the [admin API guide](backend/adminservice/API.md) and [Postman collection](backend/adminservice/postman/IRCTC-Admin.postman_collection.json). Existing/new accounts default to `USER`. After registering and verifying an account, explicitly grant it access with `docker compose exec userservice node scripts/setRole.js --email "your@email.com" --role ADMIN`. Reverse with `--role USER`. Normal cookie login through port 3000 then works for admin endpoints. Current roles are read from userservice PostgreSQL on each admin request, independently of cached profile display data. Catalogue mutations commit audit/outbox records atomically and publish to the separate `irctc.catalog.v1` Kafka topic. No development account is promoted automatically.
+
+## Elasticsearch search service
+
+Search APIs are public through gateway port 3000: `GET /api/v1/search/stations?q=...`, `GET /api/v1/search/locations?q=...`, `GET /api/v1/search/trains?from=CODE&to=CODE&date=YYYY-MM-DD`, and `GET /api/v1/search/trains/:trainNumber`. Autocomplete tolerates small spelling errors; `/locations` includes city “All stations” selections. Train searches accept either station codes or city values from those suggestions, including city-to-city searches. Cities group by normalized city and state. The date is the local boarding date. Schedule results and their journey combinations have separate pagination. Rebuilding via `POST /api/v1/search/reindex` requires an ADMIN cookie. Search service has its own gateway circuit breaker and remains private on port 3004. See the [search guide](backend/searchservice/README.md) and [Postman collection](backend/searchservice/postman/IRCTC-Search.postman_collection.json).
+
+The default stack pins Elasticsearch and Kibana to 9.6.0. Open Kibana at <http://localhost:5601>; Elasticsearch ports remain internal unless the host-development override is used. The dedicated `irctc_search` database tracks processed event IDs, projection state, and durable indexing jobs. `irctc-search-catalog-v1` consumes catalogue changes independently of notification delivery. Invalid events go to `irctc.search.dlq.v1`. Initial/periodic sync uses a separate private admin snapshot key, and index rebuilds preserve Kafka offsets and duplicate history. Inventory/live seat availability is still future work.
+
+Existing local `.env` files were preserved; searchservice has its own ignored database URL. Admin/search share a dedicated `CATALOG_SYNC_SECRET`; search/gateway share the existing gateway key. A persistent random `KIBANA_ENCRYPTION_KEY` belongs in root `.env`. This is a private-network local-development Elastic setup with loopback Kibana binding.

@@ -16,3 +16,10 @@ services:
     networks:
       - data
       - tools
+
+  elasticsearch:
+    ports:
+      - "${GUI_BIND_ADDRESS:-127.0.0.1}:${ELASTICSEARCH_PORT:-9200}:9200"
+    networks:
+      - data
+      - tools

@@ -4,7 +4,7 @@ const { redisClient, connectRedis } = require('../config/redis');
 
 const PROFILE_CACHE_TTL_SECONDS = 12 * 60 * 60;
 const publicUserFields = {
-  id: true, firstName: true, lastName: true, email: true,
+  role: true, id: true, firstName: true, lastName: true, email: true,
   isEmailVerified: true, createdAt: true, updatedAt: true,
 };
 
@@ -18,7 +18,7 @@ function publicProfile(user) {
 }
 
 function validProfile(user, userId) {
-  return user && user.id === userId &&
+  return user && user.id === userId && ['USER', 'ADMIN'].includes(user.role) &&
     typeof user.firstName === 'string' && user.firstName.trim().length > 0 && user.firstName.length <= 100 &&
     typeof user.lastName === 'string' && user.lastName.trim().length > 0 && user.lastName.length <= 100 &&
     typeof user.email === 'string' && user.email.length <= 254 &&

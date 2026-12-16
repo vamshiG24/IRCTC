@@ -1,0 +1,541 @@
+{
+  "info": {
+    "name": "IRCTC Admin APIs",
+    "description": "Fill email/password with an existing verified ADMIN account. Grant the role using the local userservice CLI first. Run requests in order with the cookie jar enabled. Requests intentionally create demo catalogue data when you run them; the code setup itself seeds nothing.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "email",
+      "value": ""
+    },
+    {
+      "key": "password",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Login with an existing ADMIN account",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.collectionVariables.set('runCode',Date.now().toString(36).toUpperCase().slice(-6));",
+              "pm.collectionVariables.set('trainNumber',Date.now().toString().slice(-5));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "pm.test('Account has ADMIN role', () => pm.expect(pm.response.json().user.role).to.equal('ADMIN'));",
+              "if(pm.response.json().user?.role !== 'ADMIN') pm.execution.setNextRequest(null);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 Create origin station",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/stations",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"code\": \"A{{runCode}}\",\n  \"name\": \"Demo Origin\",\n  \"city\": \"Demo City A\",\n  \"state\": \"Demo State\",\n  \"timezone\": \"Asia/Kolkata\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('stationAId',data.id);",
+              "pm.collectionVariables.set('stationARevision',data.revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 Create destination station",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/stations",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"code\": \"B{{runCode}}\",\n  \"name\": \"Demo Destination\",\n  \"city\": \"Demo City B\",\n  \"state\": \"Demo State\",\n  \"timezone\": \"Asia/Kolkata\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('stationBId',data.id);",
+              "pm.collectionVariables.set('stationBRevision',data.revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 Create train",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/trains",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"trainNumber\": \"{{trainNumber}}\",\n  \"name\": \"Demo Express {{runCode}}\",\n  \"trainType\": \"EXPRESS\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('trainId',data.id);",
+              "pm.collectionVariables.set('trainRevision',data.revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 Create draft route",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/routes",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"routeCode\": \"R{{runCode}}\",\n  \"name\": \"Demo route\",\n  \"version\": 1,\n  \"stops\": [\n    {\n      \"stationId\": \"{{stationAId}}\",\n      \"stopSequence\": 1,\n      \"distanceFromOriginMeters\": 0\n    },\n    {\n      \"stationId\": \"{{stationBId}}\",\n      \"stopSequence\": 2,\n      \"distanceFromOriginMeters\": 150000\n    }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('routeId',data.id);",
+              "pm.collectionVariables.set('routeRevision',data.revision);",
+              "pm.collectionVariables.set('originStopId',data.stops[0].id);",
+              "pm.collectionVariables.set('destinationStopId',data.stops[1].id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 Publish route",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/routes/{{routeId}}/publish",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"expectedRevision\": {{routeRevision}}\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('routeId',data.id);",
+              "pm.collectionVariables.set('routeRevision',data.revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 Create draft sleeper layout",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/coach-types",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"code\": \"SL{{runCode}}\",\n  \"name\": \"Demo sleeper\",\n  \"layoutVersion\": 1,\n  \"classCode\": \"SL\",\n  \"seats\": [\n    {\n      \"seatNumber\": \"1\",\n      \"seatType\": \"LOWER\",\n      \"isBookable\": true\n    },\n    {\n      \"seatNumber\": \"2\",\n      \"seatType\": \"UPPER\",\n      \"isBookable\": true\n    }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('layoutId',data.id);",
+              "pm.collectionVariables.set('layoutRevision',data.revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 Publish layout",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/coach-types/{{layoutId}}/publish",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"expectedRevision\": {{layoutRevision}}\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('layoutId',data.id);",
+              "pm.collectionVariables.set('layoutRevision',data.revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 Create draft train composition",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/compositions",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"trainId\": \"{{trainId}}\",\n  \"version\": 1,\n  \"coaches\": [\n    {\n      \"coachTypeId\": \"{{layoutId}}\",\n      \"coachCode\": \"S1\",\n      \"position\": 1\n    }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('compositionId',data.id);",
+              "pm.collectionVariables.set('compositionRevision',data.revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 Publish composition",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/compositions/{{compositionId}}/publish",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"expectedRevision\": {{compositionRevision}}\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('compositionId',data.id);",
+              "pm.collectionVariables.set('compositionRevision',data.revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 Create draft overnight schedule",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/schedules",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"trainId\": \"{{trainId}}\",\n  \"routeId\": \"{{routeId}}\",\n  \"compositionId\": \"{{compositionId}}\",\n  \"version\": 1,\n  \"runningDays\": [\n    \"MONDAY\",\n    \"WEDNESDAY\",\n    \"FRIDAY\"\n  ],\n  \"originDepartureTime\": \"23:30\",\n  \"validFrom\": \"2030-01-01\",\n  \"validUntil\": \"2030-12-31\",\n  \"timings\": [\n    {\n      \"routeStopId\": \"{{originStopId}}\",\n      \"arrivalOffsetMinutes\": null,\n      \"departureOffsetMinutes\": 0\n    },\n    {\n      \"routeStopId\": \"{{destinationStopId}}\",\n      \"arrivalOffsetMinutes\": 90,\n      \"departureOffsetMinutes\": null\n    }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('scheduleId',data.id);",
+              "pm.collectionVariables.set('scheduleRevision',data.revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 Publish schedule",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/schedules/{{scheduleId}}/publish",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"expectedRevision\": {{scheduleRevision}}\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('scheduleId',data.id);",
+              "pm.collectionVariables.set('scheduleRevision',data.revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 Get full schedule snapshot",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/schedules/{{scheduleId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 List published schedules for train",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/admin/schedules?trainId={{trainId}}&status=PUBLISHED"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 Update train with optimistic concurrency",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/admin/trains/{{trainId}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"expectedRevision\": {{trainRevision}},\n  \"name\": \"Updated Demo Express {{runCode}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Successful response', () => pm.expect(pm.response.code).to.be.oneOf([200,201]));",
+              "const data=pm.response.json().data;",
+              "pm.collectionVariables.set('trainId',data.id);",
+              "pm.collectionVariables.set('trainRevision',data.revision);"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -36,7 +36,7 @@ describe('API gateway authentication, routing, and circuit breakers', { timeout:
     const seen = [];
     const upstream = express();
     upstream.use(express.raw({ type: () => true, limit: '2mb' }));
-    upstream.get('/health', (req, res) => res.status(state.healthy ? 200 : 503).json({ status: state.healthy ? 'ok' : 'unavailable' }));
+    upstream.get(['/health','/ready'], (req, res) => res.status(state.healthy ? 200 : 503).json({ status: state.healthy ? 'ok' : 'unavailable' }));
     upstream.use(async (req, res) => {
       seen.push({ path: req.originalUrl, method: req.method, headers: { ...req.headers }, body: req.body?.toString() });
       if (state.waitMs) await delay(state.waitMs);
@@ -54,6 +54,9 @@ describe('API gateway authentication, routing, and circuit breakers', { timeout:
     const config = {
       ...baseConfig, nodeEnv: 'development', trustProxy: false,
       userServiceUrl: `http://localhost:${upstreamServer.address().port}`,
+      adminServiceUrl: `http://localhost:${upstreamServer.address().port}`,
+      searchServiceUrl: `http://localhost:${upstreamServer.address().port}`,
+      inventoryServiceUrl: `http://localhost:${upstreamServer.address().port}`,
       accessTokenSecret: randomBytes(48).toString('hex'), gatewaySharedSecret: randomBytes(48).toString('hex'),
       rateLimitMax: 1000, authRateLimitMax: 1000, upstreamTimeoutMs: 1000,
       circuitMinRequests: 3, circuitResetTimeoutMs: 150, circuitWindowMs: 1000,
@@ -61,7 +64,7 @@ describe('API gateway authentication, routing, and circuit breakers', { timeout:
     };
     const app = createApp({ config, redisClient: customRedis, logger, rateLimitPrefix: `${scope}${randomUUID()}:` });
     const server = await listen(app);
-    t.after(async () => { await close(server); app.locals.userProxy.close(); await close(upstreamServer); });
+    t.after(async () => { await close(server); app.locals.userProxy.close(); app.locals.adminProxy.close(); app.locals.searchProxy.close(); app.locals.inventoryProxy.close(); await close(upstreamServer); });
     async function request(path, { method = 'GET', body, cookies, headers = {} } = {}) {
       const result = await fetch(`http://localhost:${server.address().port}${path}`, {
         method,
@@ -267,6 +270,16 @@ describe('API gateway authentication, routing, and circuit breakers', { timeout:
     assert.equal((await f.request('/api/v1/auth/login', { method: 'POST' })).status, 502);
     const large = await f.request('/api/v1/auth/signup', { method: 'POST', body: { value: 'x'.repeat(65536) } });
     assert.equal(large.status, 413);
+  });
+
+  it('allows public inventory reads, requires authentication for cancellation, and isolates its breaker', async (t) => {
+    const f=await fixture(t);const id=randomUUID();
+    assert.equal((await f.request('/api/v1/inventory/availability?scheduleId='+id+'&originDate=2030-01-07&fromSequence=1&toSequence=3')).status,200);
+    assert.equal((await f.request('/api/v1/inventory/runs/'+id)).status,200);
+    assert.equal((await f.request('/api/v1/inventory/runs/'+id+'/cancel',{method:'POST',body:{expectedRevision:1,reason:'Test cancellation'},headers:{'X-User-Role':'ADMIN'}})).status,401);
+    assert.equal((await f.request('/api/v1/inventory/holds',{method:'POST'})).status,404);
+    f.state.status=500;for(let n=0;n<3;n++)await f.request('/api/v1/inventory/runs/'+id);
+    assert.equal(f.app.locals.inventoryProxy.state(),'open');assert.equal(f.app.locals.userProxy.state(),'closed');assert.equal(f.app.locals.searchProxy.state(),'closed');
   });
 
   it('reports readiness using Redis, circuit state, and upstream health', async (t) => {

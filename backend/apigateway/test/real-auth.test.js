@@ -52,7 +52,7 @@ describe('gateway with real userservice authentication and profile cache', { tim
     userApp.use(gatewayContext);
     userApp.use(express.json());
     userApp.use(cookieParser());
-    userApp.get('/health', (req, res) => res.json({ status: 'ok' }));
+    userApp.get(['/health','/ready'], (req, res) => res.json({ status: 'ok' }));
     userApp.post('/api/v1/auth/login', login);
     userApp.post('/api/v1/auth/refresh', refresh);
     userApp.post('/api/v1/auth/logout', logout);
@@ -61,7 +61,7 @@ describe('gateway with real userservice authentication and profile cache', { tim
     upstream = userApp.listen(0);
     await new Promise((resolve) => upstream.once('listening', resolve));
     upstreamUrl = `http://localhost:${upstream.address().port}`;
-    app = createApp({ config: { ...config, userServiceUrl: upstreamUrl, authRateLimitMax: 1000, rateLimitMax: 1000 }, redisClient: gatewayRedis.redisClient, logger, rateLimitPrefix: scope });
+    app = createApp({ config: { ...config, userServiceUrl: upstreamUrl, adminServiceUrl: upstreamUrl, searchServiceUrl: upstreamUrl, inventoryServiceUrl: upstreamUrl, authRateLimitMax: 1000, rateLimitMax: 1000 }, redisClient: gatewayRedis.redisClient, logger, rateLimitPrefix: scope });
     gateway = app.listen(0);
     await new Promise((resolve) => gateway.once('listening', resolve));
     gatewayUrl = `http://localhost:${gateway.address().port}`;
@@ -70,6 +70,8 @@ describe('gateway with real userservice authentication and profile cache', { tim
     userConfig.requireGateway = originalRequired;
     if (gateway) await new Promise((resolve) => gateway.close(resolve));
     app?.locals.userProxy.close();
+    app?.locals.adminProxy.close();
+    app?.locals.searchProxy.close(); app?.locals.inventoryProxy.close();
     if (upstream) await new Promise((resolve) => upstream.close(resolve));
     if (account) {
       await prisma.user.deleteMany({ where: { id: account.id } });

@@ -32,6 +32,55 @@ services:
       retries: 10
       start_period: 5s
 
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.ml.enabled: "false"
+      xpack.license.self_generated.type: basic
+      node.store.allow_mmap: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    mem_limit: 1536m
+    networks:
+      - data
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' > /dev/null"]
+      interval: 10s
+      timeout: 8s
+      retries: 18
+      start_period: 45s
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:9.6.0
+    restart: unless-stopped
+    environment:
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+      XPACK_SECURITY_ENABLED: "false"
+      TELEMETRY_ENABLED: "false"
+      XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: ${KIBANA_ENCRYPTION_KEY:?Set KIBANA_ENCRYPTION_KEY in root .env}
+      XPACK_REPORTING_ENCRYPTIONKEY: ${KIBANA_ENCRYPTION_KEY:?Set KIBANA_ENCRYPTION_KEY in root .env}
+      XPACK_SECURITY_ENCRYPTIONKEY: ${KIBANA_ENCRYPTION_KEY:?Set KIBANA_ENCRYPTION_KEY in root .env}
+      NODE_OPTIONS: --max-old-space-size=1536
+    mem_limit: 2g
+    ports:
+      - "${GUI_BIND_ADDRESS:-127.0.0.1}:${KIBANA_PORT:-5601}:5601"
+    networks:
+      - data
+      - tools
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:5601/api/status > /dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+
   postgres:
     image: postgres:18-alpine
     restart: unless-stopped
@@ -112,6 +161,10 @@ services:
       - |
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic irctc.notifications.v1 --partitions 3 --replication-factor 1 --config retention.ms=86400000 --config segment.ms=3600000
         /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic irctc.notifications.dlq.v1 --partitions 3 --replication-factor 1 --config retention.ms=604800000
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic irctc.catalog.v1 --partitions 3 --replication-factor 1 --config retention.ms=604800000 --config segment.ms=3600000
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic irctc.search.dlq.v1 --partitions 3 --replication-factor 1 --config retention.ms=604800000
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic irctc.inventory.v1 --partitions 3 --replication-factor 1 --config retention.ms=604800000 --config segment.ms=3600000
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic irctc.inventory.dlq.v1 --partitions 3 --replication-factor 1 --config retention.ms=604800000
 
   kafka-ui:
     image: ghcr.io/kafbat/kafka-ui:v1.4.2
@@ -127,6 +180,28 @@ services:
     depends_on:
       kafka-init:
         condition: service_completed_successfully
+
+  adminservice-migrate:
+    image: irctc-adminservice-migrations:local
+    build:
+      context: .
+      dockerfile: backend/adminservice/Dockerfile
+      target: migrations
+    env_file:
+      - backend/adminservice/.env
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_INTERNAL_PORT: 5432
+      DATABASE_ADMIN_USER: ${POSTGRES_USER:-irctc_user}
+      DATABASE_ADMIN_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
+      CHECKPOINT_DISABLE: "1"
+      PRISMA_HIDE_UPDATE_MESSAGE: "1"
+    networks:
+      - data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
 
   userservice-migrate:
     image: irctc-userservice-migrations:local
@@ -230,6 +305,152 @@ services:
       retries: 6
       start_period: 20s
 
+  adminservice:
+    image: irctc-adminservice:local
+    build:
+      context: .
+      dockerfile: backend/adminservice/Dockerfile
+      target: production
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    env_file:
+      - backend/adminservice/.env
+    environment:
+      PORT: 3003
+      DATABASE_HOST: postgres
+      DATABASE_INTERNAL_PORT: 5432
+      KAFKA_BROKERS: kafka:19092
+      GATEWAY_TRUSTED_PROXY: uniquelocal
+    networks:
+      - application
+      - data
+    depends_on:
+      adminservice-migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3003/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  searchservice-migrate:
+    image: irctc-searchservice:local
+    build:
+      context: .
+      dockerfile: backend/searchservice/Dockerfile
+    env_file:
+      - backend/searchservice/.env
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_INTERNAL_PORT: 5432
+      DATABASE_ADMIN_USER: ${POSTGRES_USER:-irctc_user}
+      DATABASE_ADMIN_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
+    command: ["node", "scripts/migrate.js", "--bootstrap"]
+    networks:
+      - data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  searchservice:
+    image: irctc-searchservice:local
+    build:
+      context: .
+      dockerfile: backend/searchservice/Dockerfile
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    env_file:
+      - backend/searchservice/.env
+    environment:
+      PORT: 3004
+      DATABASE_HOST: postgres
+      DATABASE_INTERNAL_PORT: 5432
+      ELASTICSEARCH_URL: http://elasticsearch:9200
+      ADMIN_SERVICE_URL: http://adminservice:3003
+      KAFKA_BROKERS: kafka:19092
+      GATEWAY_TRUSTED_PROXY: uniquelocal
+    networks:
+      - application
+      - data
+    depends_on:
+      searchservice-migrate:
+        condition: service_completed_successfully
+      elasticsearch:
+        condition: service_healthy
+      kafka-init:
+        condition: service_completed_successfully
+      adminservice:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3004/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 45s
+
+  inventoryservice-migrate:
+    image: irctc-inventoryservice-migrations:local
+    build:
+      context: .
+      dockerfile: backend/inventoryservice/Dockerfile
+      target: migrations
+    env_file:
+      - backend/inventoryservice/.env
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_INTERNAL_PORT: 5432
+      DATABASE_ADMIN_USER: ${POSTGRES_USER:-irctc_user}
+      DATABASE_ADMIN_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the root .env}
+      CHECKPOINT_DISABLE: "1"
+      PRISMA_HIDE_UPDATE_MESSAGE: "1"
+    networks:
+      - data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  inventoryservice:
+    image: irctc-inventoryservice:local
+    build:
+      context: .
+      dockerfile: backend/inventoryservice/Dockerfile
+      target: production
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 70s
+    env_file:
+      - backend/inventoryservice/.env
+    environment:
+      PORT: 3005
+      DATABASE_HOST: postgres
+      DATABASE_INTERNAL_PORT: 5432
+      KAFKA_BROKERS: kafka:19092
+      ADMIN_SERVICE_URL: http://adminservice:3003
+      GATEWAY_TRUSTED_PROXY: uniquelocal
+    networks:
+      - application
+      - data
+    depends_on:
+      inventoryservice-migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      adminservice:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3005/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
   apigateway:
     image: irctc-apigateway:local
     build:
@@ -243,6 +464,9 @@ services:
       PORT: 3000
       API_ORIGIN: ${PUBLIC_API_ORIGIN:-http://localhost:3000}
       USER_SERVICE_URL: http://userservice:3001
+      ADMIN_SERVICE_URL: http://adminservice:3003
+      SEARCH_SERVICE_URL: http://searchservice:3004
+      INVENTORY_SERVICE_URL: http://inventoryservice:3005
       REDIS_HOST: redis
       REDIS_INTERNAL_PORT: 6379
       TRUST_PROXY: ""
@@ -255,6 +479,12 @@ services:
       redis:
         condition: service_healthy
       userservice:
+        condition: service_healthy
+      adminservice:
+        condition: service_healthy
+      searchservice:
+        condition: service_healthy
+      inventoryservice:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -277,3 +507,4 @@ volumes:
   postgres_data:
   pgadmin_data:
   kafka_data:
+  elasticsearch_data:

@@ -1,0 +1,194 @@
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum RunStatus {
+  OPEN
+  SUSPENDED
+  CANCELLED
+}
+
+enum AllocationStatus {
+  HELD
+  BOOKED
+  RELEASED
+  EXPIRED
+}
+
+model CatalogEntity {
+  entityType     String   @map("entity_type") @db.VarChar(30)
+  entityId       String   @map("entity_id") @db.Uuid
+  sourceRevision Int      @map("source_revision")
+  payload        Json     @db.JsonB
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@id([entityType, entityId])
+  @@map("catalog_entities")
+}
+
+model ScheduleDependency {
+  scheduleId     String @map("schedule_id") @db.Uuid
+  dependencyType String @map("dependency_type") @db.VarChar(30)
+  dependencyId   String @map("dependency_id") @db.Uuid
+
+  @@id([scheduleId, dependencyType, dependencyId])
+  @@index([dependencyType, dependencyId])
+  @@map("schedule_dependencies")
+}
+
+model ProcessedEvent {
+  eventId        String   @id @map("event_id") @db.Uuid
+  entityType     String   @map("entity_type") @db.VarChar(30)
+  entityId       String   @map("entity_id") @db.Uuid
+  entityRevision Int      @map("entity_revision")
+  status         String   @db.VarChar(12)
+  processedAt    DateTime @default(now()) @map("processed_at") @db.Timestamptz(3)
+
+  @@map("processed_events")
+}
+
+model InventoryJob {
+  scheduleId    String   @map("schedule_id") @db.Uuid
+  originDate    DateTime @map("origin_date") @db.Date
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([scheduleId, originDate])
+  @@index([nextAttemptAt, createdAt])
+  @@map("inventory_jobs")
+}
+
+model TrainRun {
+  id              String                 @id @default(uuid()) @db.Uuid
+  scheduleId      String                 @map("schedule_id") @db.Uuid
+  scheduleVersion Int                    @map("schedule_version")
+  originDate      DateTime               @map("origin_date") @db.Date
+  trainId         String                 @map("train_id") @db.Uuid
+  trainNumber     String                 @map("train_number") @db.VarChar(10)
+  trainName       String                 @map("train_name") @db.VarChar(150)
+  originTimezone  String                 @map("origin_timezone") @db.VarChar(64)
+  departureAt     DateTime               @map("departure_at") @db.Timestamptz(3)
+  arrivalAt       DateTime               @map("arrival_at") @db.Timestamptz(3)
+  status          RunStatus              @default(OPEN)
+  revision        Int                    @default(1)
+  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+  stops           RunStop[]
+  coaches         RunCoach[]
+  seats           SeatInventory[]
+  allocations     SeatAllocation[]
+  outbox          InventoryOutboxEvent[]
+  audit           InventoryAuditLog[]
+
+  @@unique([scheduleId, originDate])
+  @@index([originDate, status])
+  @@map("train_runs")
+}
+
+model RunStop {
+  runId          String    @map("run_id") @db.Uuid
+  sequence       Int
+  stationId      String    @map("station_id") @db.Uuid
+  code           String    @db.VarChar(10)
+  name           String    @db.VarChar(150)
+  timezone       String    @db.VarChar(64)
+  arrivalAt      DateTime? @map("arrival_at") @db.Timestamptz(3)
+  departureAt    DateTime? @map("departure_at") @db.Timestamptz(3)
+  distanceMeters Int       @map("distance_meters")
+  run            TrainRun  @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@id([runId, sequence])
+  @@map("run_stops")
+}
+
+model RunCoach {
+  runId       String          @map("run_id") @db.Uuid
+  coachCode   String          @map("coach_code") @db.VarChar(10)
+  position    Int
+  coachTypeId String          @map("coach_type_id") @db.Uuid
+  classCode   String          @map("class_code") @db.VarChar(4)
+  run         TrainRun        @relation(fields: [runId], references: [id], onDelete: Restrict)
+  seats       SeatInventory[]
+
+  @@id([runId, coachCode])
+  @@unique([runId, position])
+  @@map("run_coaches")
+}
+
+model SeatInventory {
+  id          String           @id @default(uuid()) @db.Uuid
+  runId       String           @map("run_id") @db.Uuid
+  coachCode   String           @map("coach_code") @db.VarChar(10)
+  seatNumber  String           @map("seat_number") @db.VarChar(10)
+  seatType    String           @map("seat_type") @db.VarChar(20)
+  isBookable  Boolean          @map("is_bookable")
+  run         TrainRun         @relation(fields: [runId], references: [id], onDelete: Restrict)
+  coach       RunCoach         @relation(fields: [runId, coachCode], references: [runId, coachCode], onDelete: Restrict)
+  allocations SeatAllocation[]
+
+  @@unique([runId, coachCode, seatNumber])
+  @@unique([runId, id])
+  @@map("seat_inventory")
+}
+
+model SeatAllocation {
+  id           String           @id @default(uuid()) @db.Uuid
+  runId        String           @map("run_id") @db.Uuid
+  seatId       String           @map("seat_id") @db.Uuid
+  fromSequence Int              @map("from_sequence")
+  toSequence   Int              @map("to_sequence")
+  status       AllocationStatus
+  expiresAt    DateTime?        @map("expires_at") @db.Timestamptz(3)
+  userId       String           @map("user_id") @db.Uuid
+  bookingId    String?          @map("booking_id") @db.Uuid
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  run          TrainRun         @relation(fields: [runId], references: [id], onDelete: Restrict)
+  seat         SeatInventory    @relation(fields: [runId, seatId], references: [runId, id], onDelete: Restrict)
+
+  @@index([runId, status, expiresAt])
+  @@map("seat_allocations")
+}
+
+model InventoryOutboxEvent {
+  eventId       String    @id @map("event_id") @db.Uuid
+  runId         String    @map("run_id") @db.Uuid
+  revision      Int
+  payload       Json      @db.JsonB
+  occurredAt    DateTime  @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  publishedAt   DateTime? @map("published_at") @db.Timestamptz(3)
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  run           TrainRun  @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@unique([runId, revision])
+  @@index([publishedAt, nextAttemptAt])
+  @@map("inventory_outbox_events")
+}
+
+model InventoryCheckpoint {
+  key       String   @id
+  value     Json     @db.JsonB
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("inventory_checkpoints")
+}
+
+model InventoryAuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  runId       String   @map("run_id") @db.Uuid
+  actorUserId String   @map("actor_user_id") @db.Uuid
+  requestId   String?  @map("request_id") @db.Uuid
+  reason      String   @db.VarChar(300)
+  revision    Int
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  run         TrainRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+
+  @@map("inventory_audit_logs")
+}

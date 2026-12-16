@@ -1,0 +1,25 @@
+const express=require('express');const helmet=require('helmet');const {ZodError}=require('zod');const {createGatewayContext,requireGatewayAdmin}=require('../shared/gatewayIdentity');
+function createApp({config,runtime,logger}){
+ if(!config.gatewaySharedSecret||config.gatewaySharedSecret.length<32)throw new Error('Configure the gateway shared secret');
+ const app=express();app.disable('x-powered-by');app.set('trust proxy',config.gatewayTrustedProxy||false);app.use(helmet());
+ app.get('/health',(req,res)=>res.json({status:'ok',service:'inventoryservice'}));
+ app.get('/ready',async(req,res)=>{const ready=await runtime.ready();res.status(ready?200:503).json({status:ready?'ready':'unavailable',service:'inventoryservice'});});
+ app.use(createGatewayContext({...config,requireGateway:true}));app.use((req,res,next)=>{res.set('Cache-Control','no-store');if(req.requestId)res.set('X-Request-ID',req.requestId);next();});
+ const route=express.Router();
+ const handle=fn=>async(req,res,next)=>{try{res.json(await fn(req));}catch(error){next(error);}};
+ route.use(async(req,res,next)=>{if(!await runtime.ready())return res.status(503).json({error:{message:'Inventory is initializing or temporarily unavailable'}});next();});
+ route.get('/availability',handle(req=>runtime.availability.availability(req.query)));
+ route.get('/runs/:id',handle(req=>runtime.availability.details(req.params.id)));
+ route.get('/runs/:id/availability',handle(req=>runtime.availability.byRun(req.params.id,req.query)));
+ route.post('/runs/:id/cancel',requireGatewayAdmin,express.json({limit:'1kb'}),handle(req=>runtime.runs.cancel(req.params.id,req.body,{userId:req.auth.userId,requestId:req.requestId})));
+ app.use('/api/v1/inventory',route);app.use((req,res)=>res.status(404).json({error:{message:'Inventory route not found'}}));
+ app.use((error,req,res,next)=>{
+  if(res.headersSent)return next(error);
+  if(error instanceof ZodError)return res.status(400).json({error:{message:'Invalid inventory request',details:error.issues.map(issue=>({field:issue.path.join('.'),message:issue.message}))}});
+  let status=error.statusCode||503;let message=status<500?error.message:'Inventory is temporarily unavailable';
+  if(error.type==='entity.parse.failed'){status=400;message='Invalid JSON body';}if(error.type==='entity.too.large'){status=413;message='Request body is too large';}
+  if(status>=500){res.set('Retry-After','2');logger.error('Inventory request failed',{requestId:req.requestId});}
+  return res.status(status).json({error:{message}});
+ });return app;
+}
+module.exports={createApp};

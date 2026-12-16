@@ -1,0 +1,5 @@
+module.exports=({authorizeAdmin,inventoryProxy})=>(req,res,next)=>{
+ if(req.method==='GET'&&(/^\/api\/v1\/inventory\/availability\/?$/.test(req.path)||/^\/api\/v1\/inventory\/runs\/[a-f0-9-]{36}(\/availability)?\/?$/i.test(req.path)))return inventoryProxy.middleware(req,res);
+ if(req.method==='POST'&&/^\/api\/v1\/inventory\/runs\/[a-f0-9-]{36}\/cancel\/?$/i.test(req.path))return authorizeAdmin(req,res,()=>inventoryProxy.middleware(req,res));
+ return next();
+};

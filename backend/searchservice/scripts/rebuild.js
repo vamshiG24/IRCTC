@@ -1,0 +1,3 @@
+const {pool}=require('../config/database');const {elastic}=require('../config/elasticsearch');const config=require('../config');
+const {createProjectionStore}=require('../services/projectionStore');const {createIndexStore}=require('../services/indexStore');
+(async()=>{try{await createIndexStore(elastic,config.indexPrefix).ensure();const count=await createProjectionStore(pool).queueAll();console.log(JSON.stringify({message:'Search rebuild queued; the running indexer will process it',queuedJobs:count}));}finally{await elastic.close();await pool.end();}})().catch(()=>{console.error('Unable to queue search rebuild');process.exitCode=1;});

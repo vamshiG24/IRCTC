@@ -13,6 +13,9 @@ async function shutdown() {
   timer.unref();
   if (server?.listening) await new Promise((resolve) => server.close(resolve));
   app?.locals.userProxy.close();
+  app?.locals.adminProxy.close();
+  app?.locals.searchProxy.close();
+  app?.locals.inventoryProxy.close();
   if (redisClient.isOpen) await redisClient.close();
   clearTimeout(timer);
 }
