@@ -2,11 +2,17 @@
   "info": {
     "name": "IRCTC Search APIs",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "Public station/train search. Set codes/date to actual published catalogue data. The rebuild request requires an existing ADMIN login cookie."
+    "description": "Public station/train search. Set codes/date to actual published catalogue data. The rebuild request requires an existing ADMIN login cookie. Train searches include per-journey/class cached availability. Use an upcoming operating date within the Inventory window; PENDING/STALE counts are null. Compare selected journeys with the Inventory collection."
   },
   "variable": [
-    {"key":"locationQuery","value":"Hydrabad"},
-    {"key":"fromCity","value":""},
+    {
+      "key": "locationQuery",
+      "value": "Hydrabad"
+    },
+    {
+      "key": "fromCity",
+      "value": ""
+    },
     {
       "key": "baseUrl",
       "value": "http://localhost:3000"
@@ -31,12 +37,29 @@
   "item": [
     {
       "name": "Autocomplete stations and cities (typo tolerant)",
-      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/search/locations?q={{locationQuery}}&limit=10"},
-      "event": [{"listen":"test","script":{"type":"text/javascript","exec":["const city = pm.response.json().data?.find(item => item.type === 'CITY');","if (city) pm.collectionVariables.set('fromCity', city.value); else pm.collectionVariables.unset('fromCity');"]}}]
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/search/locations?q={{locationQuery}}&limit=10"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const city = pm.response.json().data?.find(item => item.type === 'CITY');",
+              "if (city) pm.collectionVariables.set('fromCity', city.value); else pm.collectionVariables.unset('fromCity');"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "Search from selected city (all stations)",
-      "request": {"method":"GET","url":"{{baseUrl}}/api/v1/search/trains?from={{fromCity}}&to={{to}}&date={{journeyDate}}&page=1&limit=20"}
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/v1/search/trains?from={{fromCity}}&to={{to}}&date={{journeyDate}}&page=1&limit=20"
+      }
     },
     {
       "name": "Autocomplete stations",

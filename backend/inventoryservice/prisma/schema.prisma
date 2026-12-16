@@ -160,6 +160,7 @@ model InventoryOutboxEvent {
   eventId       String    @id @map("event_id") @db.Uuid
   runId         String    @map("run_id") @db.Uuid
   revision      Int
+  classCode     String    @default("ALL") @map("class_code") @db.VarChar(4)
   payload       Json      @db.JsonB
   occurredAt    DateTime  @default(now()) @map("occurred_at") @db.Timestamptz(3)
   publishedAt   DateTime? @map("published_at") @db.Timestamptz(3)
@@ -167,7 +168,7 @@ model InventoryOutboxEvent {
   nextAttemptAt DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
   run           TrainRun  @relation(fields: [runId], references: [id], onDelete: Restrict)
 
-  @@unique([runId, revision])
+  @@unique([runId, revision, classCode])
   @@index([publishedAt, nextAttemptAt])
   @@map("inventory_outbox_events")
 }

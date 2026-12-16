@@ -8,6 +8,7 @@ module.exports={
  databaseUrl:withServiceHost(process.env.INVENTORY_DATABASE_URL||process.env.DATABASE_URL,process.env.DATABASE_HOST,process.env.DATABASE_INTERNAL_PORT),
  gatewaySharedSecret:process.env.GATEWAY_SHARED_SECRET,gatewayTrustedProxy:process.env.GATEWAY_TRUSTED_PROXY||'loopback',
  catalogSyncSecret:process.env.CATALOG_SYNC_SECRET,adminServiceUrl:origin(process.env.ADMIN_SERVICE_URL||'http://localhost:3003'),
+ inventorySyncSecret:process.env.INVENTORY_SYNC_SECRET,
  windowDays:number('INVENTORY_WINDOW_DAYS',30,90),
  kafkaBrokers:(process.env.KAFKA_BROKERS||'localhost:9092').split(',').map(value=>value.trim()).filter(Boolean),
  kafkaClientId:process.env.KAFKA_CLIENT_ID||'inventoryservice',kafkaGroupId:process.env.KAFKA_GROUP_ID||'irctc-inventory-catalog-v1',

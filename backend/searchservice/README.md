@@ -1,6 +1,6 @@
 # Search service
 
-This service owns train/station search. It runs on private port 3004 behind gateway port 3000, consumes `irctc.catalog.v1`, and queries Elasticsearch. Admin remains the catalogue source of truth. Live availability, seat holds/bookings, delays, and current train position belong to the future inventory service.
+This service owns train/station search. It runs on private port 3004 behind gateway port 3000, consumes `irctc.catalog.v1`, and queries Elasticsearch. Admin remains the catalogue source of truth. Inventory owns live availability and seat allocation; this service displays cached journey/class counts from inventory events. Public hold/booking APIs, delays, and current train position are separate work.
 
 ## Quick start
 
@@ -47,7 +47,7 @@ Existing indices receive additive mappings and a durable queued rebuild on servi
 
 Only published schedules are searchable. An inactive train or any inactive station used by a schedule hides that schedule until corrected/reactivated. Archived route/layout/composition definitions remain valid historical references for already-published schedules; archiving the schedule itself removes it from search. Drafts are stored in the projection but not returned as operating trains.
 
-Results list configured travel classes. They do **not** report available seats or live train position; those require inventoryservice. Index changes become visible asynchronously, usually within a few seconds after the Kafka event is consumed. `/ready` and public queries return 503 while the initial catalogue/index warm-up is incomplete or dependencies are unavailable.
+Results list configured travel classes and include a cached `availability` object on each journey. Live train position remains separate. Index changes become visible asynchronously, usually within a few seconds after the Kafka event is consumed. `/ready` and public queries return 503 while the initial catalogue/index warm-up is incomplete or dependencies are unavailable.
 
 Import [the Postman collection](postman/IRCTC-Search.postman_collection.json). Set its `from`, `to`, `journeyDate`, and `trainNumber` variables to actual catalogue data. The admin collection can create and publish a demo schedule first; it intentionally creates data only when you run it. Login with an admin cookie only when using the rebuild request.
 
@@ -145,3 +145,47 @@ Kafka UI at http://localhost:8082 shows consumer group `irctc-search-catalog-v1`
 The integration suite covers typo/prefix suggestions, exact-code ranking, city/state grouping, city membership beyond autocomplete limits, all city/station search combinations, journey pagination, city metadata updates, additive mapping upgrades, overnight boarding dates, repeated station occurrences, timezone/DST changes, stale/duplicate events, station/train fan-out, ES outage recovery, Kafka offset behavior, safe DLQ handling, database recovery, private snapshot bootstrap, public gateway searches, authorized rebuilds, and rebuilding lost indices. All fixtures remain in disposable databases/indices/topics; no test sends email or changes development roles.
 
 Official references: [Elastic Docker setup](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-elasticsearch-docker-basic), [Kibana Docker setup](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-kibana-with-docker), and [JavaScript client compatibility](https://www.elastic.co/docs/reference/elasticsearch/clients/javascript/installation).
+
+## Inventory availability in train search
+
+Each `journeys[]` entry now includes `availability`: its status, source `SEARCH_CACHE`, run ID/revision, observation time, and `classes[]` with `classCode`, status, total, locked, booked, occupied and available counts. A `classCode` query limits these counts to that class. Date, exact boarding/destination stop occurrences, overnight origin dates, and city search options all retain their existing timetable semantics. There is no extra frontend request required to display these counts in the train list.
+
+Example for a train with bookings on different route segments:
+
+```json
+{
+  "status": "CACHED",
+  "source": "SEARCH_CACHE",
+  "runId": "<dated-run-id>",
+  "revision": 3,
+  "asOf": "2026-12-16T10:00:00.000Z",
+  "classes": [
+    {"classCode":"SL","status":"CACHED","total":100,"locked":5,"booked":20,"occupied":25,"available":75}
+  ]
+}
+```
+
+Counts represent seats free across the entire selected segment, not the minimum of independent segment counts. A seat may appear in locked and booked categories for different portions of the same requested journey, so occupied is their distinct union. One compact, compressed count matrix per class/run supports all stop pairs; Elasticsearch stores no physical-seat identifiers or passenger/booking details. The count matrix is read server-side; the response contains only counts for the selected journey.
+
+Statuses:
+
+- `CACHED`: a usable snapshot for that date and exact stop timings.
+- `PENDING`: inventory has not arrived (including dates outside Inventory's current window); numeric counts are null, never fabricated zero.
+- `STALE`: too old, a hold deadline passed, an older class revision is still catching up, or timetable times disagree; counts are null.
+- `UNAVAILABLE`: the inventory consumer/lookup is unavailable; counts are null while timetable search can continue.
+- `CANCELLED`, `SUSPENDED`, `DEPARTED`: sellable availability is zero for that run/journey.
+- `PARTIAL`: classes currently have different statuses; inspect each class.
+
+`INVENTORY_CACHE_MAX_AGE_SECONDS` defaults to 900. Snapshots refresh every five minutes, and a class snapshot also expires at its earliest active hold deadline. Search remains eventually consistent; the frontend must use Inventory for a fresh selected-journey check, and future hold/booking operations must atomically verify availability there. Counts can change between displaying results and booking.
+
+The new consumer reads `irctc.inventory.v1` under independent group `irctc-search-inventory-v1`, acknowledging only after the PostgreSQL projection/job transaction commits. Search adds three tables: `inventory_snapshots`, `processed_inventory_events`, and `inventory_index_jobs`. Stale revisions are ignored; same-revision observations update only when their `asOf` is newer. Snapshot synchronization uses the same comparison without filling the processed-event table with periodic observations. Legacy version-1 full-route events are recorded as legacy and replaced through snapshot sync.
+
+Inventory index: `irctc-search-v1-availability`, with one document per run/class. Elasticsearch external versioning uses the durable local index revision, supporting retries and rebuilds without old writes winning. The compressed matrix uses Elasticsearch's [binary field](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/binary) and remains in stored source. Catalogue and inventory indexing jobs retry independently with capped backoff. Kafka lag can be zero while either job queue still has work.
+
+Invalid inventory messages go to `irctc.search.inventory.dlq.v1` (three partitions, seven days), with diagnostic metadata only; database failures remain retriable/uncommitted. This is separate from the existing catalogue DLQ. There is no automatic DLQ replay.
+
+New config: `INVENTORY_SERVICE_URL` (Docker http://inventoryservice:3005), matching `INVENTORY_SYNC_SECRET` in both services, `KAFKA_INVENTORY_TOPIC`, `KAFKA_INVENTORY_GROUP_ID`, and `KAFKA_INVENTORY_DLQ_TOPIC`. Compose creates the topic and applies both services' additive migrations. Existing source data and Kafka offsets are preserved. Search reads inventory only via Kafka and the authenticated private snapshot API, never its database.
+
+Admin `POST /api/v1/search/reindex` and `npm run search:rebuild` queue both catalogue and inventory projections. Lost inventory indices rebuild from Search's durable projection; expired Kafka history recovers via Inventory's snapshot API. The snapshot route is not exposed by the gateway.
+
+To test in Postman, use the existing train-search request for a published schedule within Inventory's rolling window (default 30 origin dates). Inspect `data[].journeys[].availability.classes[]`, and compare a particular journey with the Inventory API using its run ID and from/to stop sequences. Generated demo dates in 2030 will show PENDING until their inventory window is configured/created; choose a real upcoming operating date instead. Tests use disposable databases/topics/indices and cover exact partial counts, legacy/invalid events, duplicates/stale revisions, hold deadlines, cancellations, Kafka/database/ES outages, recovery snapshots and index rebuilding.

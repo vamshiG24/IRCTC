@@ -18,8 +18,9 @@ function suggestionQuery(q,cityOnly=false){
  if(!cityOnly)should.push({constant_score:{filter:{prefix:{code:q.toUpperCase()}},boost:20}},{constant_score:{filter:{term:{code:q.toUpperCase()}},boost:100}});
  return{bool:{filter,should,minimum_should_match:1}};
 }
-function createSearchQueries(indexStore){
+function createSearchQueries(indexStore,inventoryOptions={}){
  const elastic=indexStore.elastic;
+ const inventory=require('./inventoryReader').createInventoryReader({elastic,index:indexStore.names.STATION.replace(/-stations$/,'-availability'),...inventoryOptions});
  async function stationHits(query){
   return requireComplete(await elastic.search({index:indexStore.names.STATION,size:query.limit,allow_partial_search_results:false,timeout:'3s',
    query:suggestionQuery(query.q),sort:[{_score:'desc'},{code:'asc'}]}));
@@ -79,6 +80,7 @@ function createSearchQueries(indexStore){
    }
    return{scheduleId:row.entityId,scheduleVersion:row.scheduleVersion,train:{id:row.trainId,trainNumber:row.trainNumber,name:row.trainName,trainType:row.trainType},classes:row.classCodes,journeys,journeyPagination:{page:query.journeyPage,limit:query.journeyLimit,total}};
   });
+  await inventory.attach(data,query.classCode);
   return{data,pagination:{page:query.page,limit:query.limit,total:typeof result.hits.total==='number'?result.hits.total:result.hits.total.value}};
  }
  return{stations,locations,trains,trainDetails};

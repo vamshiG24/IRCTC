@@ -11,6 +11,8 @@ module.exports={
  elasticsearchUrl:origin('ELASTICSEARCH_URL','http://localhost:9200'),indexPrefix,
  elasticsearchApiKey:process.env.ELASTICSEARCH_API_KEY,
  adminServiceUrl:origin('ADMIN_SERVICE_URL','http://localhost:3003'),catalogSyncSecret:process.env.CATALOG_SYNC_SECRET,
+ inventoryServiceUrl:origin('INVENTORY_SERVICE_URL','http://localhost:3005'),inventorySyncSecret:process.env.INVENTORY_SYNC_SECRET,
+ inventoryTopic:process.env.KAFKA_INVENTORY_TOPIC||'irctc.inventory.v1',inventoryGroupId:process.env.KAFKA_INVENTORY_GROUP_ID||'irctc-search-inventory-v1',inventoryDlqTopic:process.env.KAFKA_INVENTORY_DLQ_TOPIC||'irctc.search.inventory.dlq.v1',inventoryMaxAgeSeconds:number('INVENTORY_CACHE_MAX_AGE_SECONDS',900,86400),
  gatewaySharedSecret:process.env.GATEWAY_SHARED_SECRET,gatewayTrustedProxy:process.env.GATEWAY_TRUSTED_PROXY||'loopback',
  kafkaBrokers:(process.env.KAFKA_BROKERS||'localhost:9092').split(',').map(value=>value.trim()).filter(Boolean),
  kafkaClientId:process.env.KAFKA_CLIENT_ID||'searchservice',kafkaGroupId:process.env.KAFKA_GROUP_ID||'irctc-search-catalog-v1',

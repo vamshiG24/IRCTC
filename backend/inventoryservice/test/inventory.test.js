@@ -26,7 +26,7 @@ describe('inventory database, segment availability, and Kafka recovery',{timeout
   const g=fixture();await apply('SCHEDULE',g.schedule,'published');assert.equal(await prisma.trainRun.count({where:{scheduleId:g.schedule.id}}),0);
   await assert.rejects(queries.availability(input(g)),error=>error.statusCode===503);await drain();
   const result=(await queries.availability(input(g))).data;assert.equal(result.originDate,'2030-01-07');assert.equal(result.from.departureAt.toISOString(),'2030-01-07T18:00:00.000Z');assert.equal(result.to.arrivalAt.toISOString(),'2030-01-07T22:00:00.000Z');
-  assert.deepEqual(result.classes.map(row=>[row.classCode,row.total,row.available]),[['3A',1,1],['SL',2,2]]);assert.equal(await prisma.seatInventory.count({where:{runId:result.runId}}),4);assert.equal(await prisma.inventoryOutboxEvent.count({where:{runId:result.runId}}),1);
+  assert.deepEqual(result.classes.map(row=>[row.classCode,row.total,row.available]),[['3A',1,1],['SL',2,2]]);assert.equal(await prisma.seatInventory.count({where:{runId:result.runId}}),4);assert.equal(await prisma.inventoryOutboxEvent.count({where:{runId:result.runId}}),2);
   await assert.rejects(queries.availability({...input(g),originDate:'2030-01-08'}),error=>error.statusCode===404);
  });
  it('deduplicates concurrent delivery and ignores older catalogue revisions',async()=>{
@@ -52,7 +52,7 @@ describe('inventory database, segment availability, and Kafka recovery',{timeout
  });
  it('expires holds without releasing confirmed bookings and emits a new availability revision',async()=>{
   const g=await setup();const held=await allocation(g,g.seats[0],1,3,'HELD');const booked=await allocation(g,g.seats.find(row=>row.coachCode==='S1'&&row.seatNumber==='1'),1,3);
-  clock+=120000;await runs.expire();assert.equal((await prisma.seatAllocation.findUnique({where:{id:held.id}})).status,'EXPIRED');assert.equal((await prisma.seatAllocation.findUnique({where:{id:booked.id}})).status,'BOOKED');assert.equal((await prisma.trainRun.findUnique({where:{id:g.run.id}})).revision,2);assert.equal(await prisma.inventoryOutboxEvent.count({where:{runId:g.run.id}}),2);
+  clock+=120000;await runs.expire();assert.equal((await prisma.seatAllocation.findUnique({where:{id:held.id}})).status,'EXPIRED');assert.equal((await prisma.seatAllocation.findUnique({where:{id:booked.id}})).status,'BOOKED');assert.equal((await prisma.trainRun.findUnique({where:{id:g.run.id}})).revision,2);assert.equal(await prisma.inventoryOutboxEvent.count({where:{runId:g.run.id}}),4);
  });
  it('suspends archived schedules and deactivated stations without replacing seats or allocations',async()=>{
   const g=await setup();const original=g.seats.map(row=>row.id).sort();await allocation(g,g.seats[0],1,3);

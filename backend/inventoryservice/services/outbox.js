@@ -1,10 +1,7 @@
-const {randomUUID}=require('node:crypto');const {counts}=require('./availability');const {isoDate}=require('./calendar');
+const {snapshotsForRun}=require('./searchSnapshot');
 async function recordAvailability(db,run,reason,now=new Date()){
- const stops=await db.runStop.findMany({where:{runId:run.id},orderBy:{sequence:'asc'}});
- const eventId=randomUUID();const event={id:eventId,version:1,type:'seat.availability.updated',occurredAt:now.toISOString(),aggregate:{type:'TRAIN_RUN',id:run.id,version:run.revision},
-  data:{runId:run.id,scheduleId:run.scheduleId,originDate:isoDate(run.originDate),revision:run.revision,status:run.status,reason,
-   fullRoute:{fromSequence:stops[0].sequence,toSequence:stops.at(-1).sequence,classes:await counts(db,run.id,stops[0].sequence,stops.at(-1).sequence,now)}}};
- await db.inventoryOutboxEvent.create({data:{eventId,runId:run.id,revision:run.revision,payload:event,occurredAt:now}});return event;
+ const events=await snapshotsForRun(db,run,now);
+ await db.inventoryOutboxEvent.createMany({data:events.map(event=>({eventId:event.id,runId:run.id,revision:run.revision,classCode:event.data.classCode,payload:event,occurredAt:now}))});return events[0];
 }
 function createOutboxPublisher({prisma,send,logger}){
  async function publishPending({limit=20}={}){
