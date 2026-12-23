@@ -1,0 +1,4 @@
+services:
+  apigateway:
+    environment:
+      RATE_LIMIT_MAX: "60000"

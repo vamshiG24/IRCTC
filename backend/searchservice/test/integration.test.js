@@ -40,13 +40,13 @@ describe('search projection, real Elasticsearch, Kafka recovery, bootstrap, and 
   const userApp=express();userApp.use(gatewayContext);userApp.get(['/health','/ready'],(req,res)=>res.json({status:'ok'}));userApp.use('/internal',internalRoutes);const userUrl=await listen(userApp);
   const runtime={ready:async()=>true,queries,reindex:async()=>{await indexStore.ensure();return projection.queueAll();}};
   const searchUrl=await listen(createApp({config,runtime,logger}));
-  gatewayApp=createGateway({config:{...gatewayConfig,userServiceUrl:userUrl,adminServiceUrl:sourceUrl,searchServiceUrl:searchUrl,inventoryServiceUrl:searchUrl,rateLimitMax:10000,authRateLimitMax:10000},redisClient:gatewayRedis.redisClient,logger,rateLimitPrefix:scope});
+  gatewayApp=createGateway({config:{...gatewayConfig,userServiceUrl:userUrl,adminServiceUrl:sourceUrl,searchServiceUrl:searchUrl,inventoryServiceUrl:searchUrl,bookingServiceUrl:searchUrl,paymentServiceUrl:searchUrl,rateLimitMax:10000,authRateLimitMax:10000},redisClient:gatewayRedis.redisClient,logger,rateLimitPrefix:scope});
   gatewayUrl=await listen(gatewayApp);
  });
  after(async()=>{
   userConfig.requireGateway=previousRequired;
   if(servers.length){const gateway=servers.pop();await new Promise(resolve=>gateway.close(resolve));}
-  gatewayApp?.locals.userProxy.close();gatewayApp?.locals.adminProxy.close();gatewayApp?.locals.searchProxy.close();gatewayApp?.locals.inventoryProxy.close();
+  gatewayApp?.locals.userProxy.close();gatewayApp?.locals.adminProxy.close();gatewayApp?.locals.searchProxy.close();gatewayApp?.locals.inventoryProxy.close();gatewayApp?.locals.bookingProxy.close();gatewayApp?.locals.paymentProxy.close();
   for(const server of servers.reverse())await new Promise(resolve=>server.close(resolve));
   await consumer.stop();await reader.stop();await reader.disconnect();await producer.disconnect();await admin.deleteGroups([groupId,readerGroup]);await admin.deleteTopics({topics:[topic,dlqTopic]});await admin.disconnect();
   const ids=[administrator?.id,ordinary?.id].filter(Boolean);if(ids.length)await userPrisma.user.deleteMany({where:{id:{in:ids}}});

@@ -39,6 +39,7 @@ describe('API gateway authentication, routing, and circuit breakers', { timeout:
     upstream.get(['/health','/ready'], (req, res) => res.status(state.healthy ? 200 : 503).json({ status: state.healthy ? 'ok' : 'unavailable' }));
     upstream.use(async (req, res) => {
       seen.push({ path: req.originalUrl, method: req.method, headers: { ...req.headers }, body: req.body?.toString() });
+      if(req.path==='/internal/auth/authorization')return res.json({userId:req.get('X-User-ID'),role:'ADMIN'});
       if (state.waitMs) await delay(state.waitMs);
       if (res.destroyed) return;
       if (state.cookies) res.setHeader('Set-Cookie', state.cookies);
@@ -57,6 +58,8 @@ describe('API gateway authentication, routing, and circuit breakers', { timeout:
       adminServiceUrl: `http://localhost:${upstreamServer.address().port}`,
       searchServiceUrl: `http://localhost:${upstreamServer.address().port}`,
       inventoryServiceUrl: `http://localhost:${upstreamServer.address().port}`,
+      bookingServiceUrl: `http://localhost:${upstreamServer.address().port}`,
+      paymentServiceUrl: `http://localhost:${upstreamServer.address().port}`,
       accessTokenSecret: randomBytes(48).toString('hex'), gatewaySharedSecret: randomBytes(48).toString('hex'),
       rateLimitMax: 1000, authRateLimitMax: 1000, upstreamTimeoutMs: 1000,
       circuitMinRequests: 3, circuitResetTimeoutMs: 150, circuitWindowMs: 1000,
@@ -64,7 +67,7 @@ describe('API gateway authentication, routing, and circuit breakers', { timeout:
     };
     const app = createApp({ config, redisClient: customRedis, logger, rateLimitPrefix: `${scope}${randomUUID()}:` });
     const server = await listen(app);
-    t.after(async () => { await close(server); app.locals.userProxy.close(); app.locals.adminProxy.close(); app.locals.searchProxy.close(); app.locals.inventoryProxy.close(); await close(upstreamServer); });
+    t.after(async () => { await close(server); app.locals.userProxy.close(); app.locals.adminProxy.close(); app.locals.searchProxy.close(); app.locals.inventoryProxy.close(); app.locals.bookingProxy.close(); app.locals.paymentProxy.close(); await close(upstreamServer); });
     async function request(path, { method = 'GET', body, cookies, headers = {} } = {}) {
       const result = await fetch(`http://localhost:${server.address().port}${path}`, {
         method,
@@ -280,6 +283,38 @@ describe('API gateway authentication, routing, and circuit breakers', { timeout:
     assert.equal((await f.request('/api/v1/inventory/holds',{method:'POST'})).status,404);
     f.state.status=500;for(let n=0;n<3;n++)await f.request('/api/v1/inventory/runs/'+id);
     assert.equal(f.app.locals.inventoryProxy.state(),'open');assert.equal(f.app.locals.userProxy.state(),'closed');assert.equal(f.app.locals.searchProxy.state(),'closed');
+  });
+
+  it('requires authentication for bookings and forwards idempotency keys to its independent proxy', async(t)=>{
+    const f=await fixture(t);assert.equal((await f.request('/api/v1/bookings')).status,401);const{token}=await access(f.config);const key=randomUUID();
+    assert.equal((await f.request('/api/v1/bookings',{method:'POST',cookies:'accessToken='+token,headers:{'Idempotency-Key':key},body:{runId:randomUUID()}})).status,200);
+    assert.equal(f.seen[0].headers['idempotency-key'],key);assert.equal((await f.request('/api/v1/bookings/'+randomUUID()+'/pay',{method:'POST',cookies:'accessToken='+token})).status,404);
+    f.state.status=500;for(let n=0;n<3;n++)await f.request('/api/v1/bookings',{cookies:'accessToken='+token});assert.equal(f.app.locals.bookingProxy.state(),'open');assert.equal(f.app.locals.inventoryProxy.state(),'closed');
+  });
+
+  it('forwards exact signed webhook bytes and isolates authenticated mock payment routes', async(t)=>{
+    const f=await fixture(t),id=randomUUID(),body='{ "event": "payment.captured" }';
+    const signature='a'.repeat(64);
+    assert.equal((await f.request('/api/v1/payments/webhooks/razorpay',{method:'POST',body,headers:{'X-Razorpay-Signature':signature,'X-Razorpay-Event-Id':'evt_test'}})).status,200);
+    assert.equal(f.seen[0].body,body);assert.equal(f.seen[0].headers['x-razorpay-signature'],signature);assert.equal(f.seen[0].headers['x-razorpay-event-id'],'evt_test');
+    assert.equal((await f.request('/api/v1/payments/bookings/'+id)).status,401);
+    const{token}=await access(f.config);const cookies='accessToken='+token;
+    assert.equal((await f.request('/api/v1/payments/bookings/'+id+'/mock',{method:'POST',cookies,body:{outcome:'success'}})).status,200);
+    assert.equal((await f.request('/api/v1/bookings/'+id+'/ticket',{cookies})).status,200);
+    assert.equal((await f.request('/api/v1/bookings/fares',{method:'POST',cookies,body:{classCode:'SL'}})).status,200);
+    assert.equal((await f.request('/internal/users/'+id+'/contact',{cookies})).status,404);
+    f.state.status=500;for(let n=0;n<3;n++)await f.request('/api/v1/payments/bookings/'+id,{cookies});assert.equal(f.app.locals.paymentProxy.state(),'open');assert.equal(f.app.locals.bookingProxy.state(),'closed');
+  });
+
+  it('authenticates checkout callbacks and forwards the exact verification payload', async(t)=>{
+    const f=await fixture(t),id=randomUUID();
+    const path='/api/v1/payments/bookings/'+id+'/verify';
+    assert.equal((await f.request(path,{method:'POST',body:{}})).status,401);assert.equal(f.seen.length,0);
+    const{token}=await access(f.config);const cookies='accessToken='+token;
+    const callback={razorpay_order_id:'order_callback',razorpay_payment_id:'pay_callback',razorpay_signature:'a'.repeat(64)};
+    assert.equal((await f.request(path,{method:'POST',cookies,body:callback})).status,200);
+    const forwarded=f.seen.at(-1);assert.deepEqual(JSON.parse(forwarded.body),callback);assert.equal(forwarded.path,path);assert.ok(forwarded.headers['x-user-id']);assert.equal(forwarded.headers['x-gateway-key'],f.config.gatewaySharedSecret);
+    assert.equal((await f.request(path,{method:'POST',cookies,body:callback,headers:{Origin:'https://untrusted.example'}})).status,403);
   });
 
   it('reports readiness using Redis, circuit state, and upstream health', async (t) => {

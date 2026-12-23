@@ -5,6 +5,8 @@ const CircuitBreaker = require('opossum');
 const REQUEST_HEADERS = new Set([
   'accept', 'accept-language', 'content-type', 'cookie', 'origin', 'referer', 'user-agent',
   'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'cache-control', 'pragma', 'if-none-match', 'if-modified-since',
+  'idempotency-key',
+  'x-razorpay-signature', 'x-razorpay-event-id',
 ]);
 const HOP_HEADERS = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
 

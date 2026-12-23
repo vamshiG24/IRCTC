@@ -27,6 +27,8 @@ module.exports = {
   adminServiceUrl: origin('ADMIN_SERVICE_URL', 'http://localhost:3003'),
   searchServiceUrl: origin('SEARCH_SERVICE_URL', 'http://localhost:3004'),
   inventoryServiceUrl: origin('INVENTORY_SERVICE_URL', 'http://localhost:3005'),
+  bookingServiceUrl: origin('BOOKING_SERVICE_URL', 'http://localhost:3006'),
+  paymentServiceUrl: origin('PAYMENT_SERVICE_URL', 'http://localhost:3007'),
   redisUrl: withServiceHost(process.env.REDIS_URL, process.env.REDIS_HOST, process.env.REDIS_INTERNAL_PORT),
   accessTokenSecret: process.env.ACCESS_TOKEN_SECRET,
   gatewaySharedSecret: process.env.GATEWAY_SHARED_SECRET,

@@ -61,7 +61,7 @@ describe('gateway with real userservice authentication and profile cache', { tim
     upstream = userApp.listen(0);
     await new Promise((resolve) => upstream.once('listening', resolve));
     upstreamUrl = `http://localhost:${upstream.address().port}`;
-    app = createApp({ config: { ...config, userServiceUrl: upstreamUrl, adminServiceUrl: upstreamUrl, searchServiceUrl: upstreamUrl, inventoryServiceUrl: upstreamUrl, authRateLimitMax: 1000, rateLimitMax: 1000 }, redisClient: gatewayRedis.redisClient, logger, rateLimitPrefix: scope });
+    app = createApp({ config: { ...config, userServiceUrl: upstreamUrl, adminServiceUrl: upstreamUrl, searchServiceUrl: upstreamUrl, inventoryServiceUrl: upstreamUrl, bookingServiceUrl: upstreamUrl,paymentServiceUrl: upstreamUrl, authRateLimitMax: 1000, rateLimitMax: 1000 }, redisClient: gatewayRedis.redisClient, logger, rateLimitPrefix: scope });
     gateway = app.listen(0);
     await new Promise((resolve) => gateway.once('listening', resolve));
     gatewayUrl = `http://localhost:${gateway.address().port}`;
@@ -71,7 +71,7 @@ describe('gateway with real userservice authentication and profile cache', { tim
     if (gateway) await new Promise((resolve) => gateway.close(resolve));
     app?.locals.userProxy.close();
     app?.locals.adminProxy.close();
-    app?.locals.searchProxy.close(); app?.locals.inventoryProxy.close();
+    app?.locals.searchProxy.close(); app?.locals.inventoryProxy.close(); app?.locals.bookingProxy.close();app?.locals.paymentProxy.close();
     if (upstream) await new Promise((resolve) => upstream.close(resolve));
     if (account) {
       await prisma.user.deleteMany({ where: { id: account.id } });

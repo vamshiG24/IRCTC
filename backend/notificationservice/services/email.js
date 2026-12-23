@@ -1,5 +1,5 @@
 const { setTimeout: delay } = require('node:timers/promises');
-const { OTP_EMAIL, WELCOME_EMAIL, decryptOtp } = require('../../shared/notifications');
+const { OTP_EMAIL, WELCOME_EMAIL, BOOKING_CONFIRMED_EMAIL, BOOKING_CANCELLED_EMAIL, decryptOtp } = require('../../shared/notifications');
 
 class NotificationError extends Error {
   constructor(code) { super(code); this.code = code; }
@@ -7,7 +7,7 @@ class NotificationError extends Error {
 
 function validateEvent(event) {
   if (!event || event.version !== 1 || !/^[a-f0-9-]{36}$/i.test(event.id) ||
-      ![OTP_EMAIL, WELCOME_EMAIL].includes(event.type) ||
+      ![OTP_EMAIL, WELCOME_EMAIL, BOOKING_CONFIRMED_EMAIL, BOOKING_CANCELLED_EMAIL].includes(event.type) ||
       typeof event.occurredAt !== 'string' || !Number.isFinite(Date.parse(event.occurredAt)) ||
       Date.parse(event.occurredAt) > Date.now() + 60000 ||
       typeof event.data?.email !== 'string' || event.data.email.length > 254 ||
@@ -43,6 +43,16 @@ function renderEmail(event, config) {
       text: `Your IRCTC signup verification code is ${otp}. It expires 5 minutes after your request. If you did not request this code, ignore this email.`,
       html: `<p>Your IRCTC signup verification code is:</p><p><strong>${otp}</strong></p><p>It expires 5 minutes after your request. If you did not request this code, ignore this email.</p>`,
     };
+  } else if([BOOKING_CONFIRMED_EMAIL,BOOKING_CANCELLED_EMAIL].includes(event.type)) {
+    const d=event.data;
+    if(!/^[a-f0-9-]{36}$/i.test(d.bookingId)||
+       (event.type===BOOKING_CONFIRMED_EMAIL&&!/^\d{10}$/.test(d.pnr))||
+       (d.pnr!==null&&!/^\d{10}$/.test(d.pnr))||
+       !['CONFIRMED','CANCELLED'].includes(d.state))throw new NotificationError('INVALID_BOOKING_EVENT');
+    const confirmed=event.type===BOOKING_CONFIRMED_EMAIL;
+    const seatText=confirmed&&Array.isArray(d.seats)?d.seats.map(s=>String(s.coachCode)+' / '+String(s.seatNumber)).join(', '):'';
+    const text=`IRCTC Demo: booking ${confirmed?'confirmed':'cancelled'}. Booking: ${d.bookingId}. PNR: ${d.pnr||'not issued'}. ${confirmed?'Seats: '+seatText+'. ':''}Payment: ${d.paymentState}. This is a learning project; this ticket is not valid for travel.`;
+    content={subject:confirmed?'IRCTC Demo booking confirmed':'IRCTC Demo booking cancelled',text,html:`<p>${escapeHtml(text)}</p>`};
   } else {
     const name = event.data.firstName.trim();
     content = {

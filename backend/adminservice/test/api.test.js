@@ -60,7 +60,7 @@ describe('admin APIs through real gateway authentication, role checks, and Kafka
     userApp.post('/api/v1/auth/login',login);userApp.post('/api/v1/auth/refresh',refresh);userApp.post('/api/v1/auth/logout',logout);userApp.get('/api/v1/auth/me',requireGatewayUser,me);userApp.use(errorHandler);
     const userUrl=await listen(userApp);
     adminUrl=await listen(createApp({config,prisma,logger}));
-    gateway=createGateway({config:{...gatewayConfig,userServiceUrl:userUrl,adminServiceUrl:adminUrl,searchServiceUrl:adminUrl,inventoryServiceUrl:adminUrl,rateLimitMax:10000,authRateLimitMax:10000},redisClient:gatewayRedis.redisClient,logger,rateLimitPrefix:scope});
+    gateway=createGateway({config:{...gatewayConfig,userServiceUrl:userUrl,adminServiceUrl:adminUrl,searchServiceUrl:adminUrl,inventoryServiceUrl:adminUrl,bookingServiceUrl:adminUrl,paymentServiceUrl:adminUrl,rateLimitMax:10000,authRateLimitMax:10000},redisClient:gatewayRedis.redisClient,logger,rateLimitPrefix:scope});
     baseUrl=await listen(gateway);adminCookies=await auth(administrator);userCookies=await auth(ordinary);
     await kafkaAdmin.connect();await kafkaAdmin.createTopics({waitForLeaders:true,topics:[{topic,numPartitions:1,replicationFactor:1}]});
     await producer.connect();await reader.connect();await reader.subscribe({topic,fromBeginning:true});
@@ -69,7 +69,7 @@ describe('admin APIs through real gateway authentication, role checks, and Kafka
   after(async()=>{
     userConfig.requireGateway=originalRequired;
     if(servers.length){const server=servers.pop();await new Promise(resolve=>server.close(resolve));}
-    gateway?.locals.userProxy.close();gateway?.locals.adminProxy.close();gateway?.locals.searchProxy.close();gateway?.locals.inventoryProxy.close();
+    gateway?.locals.userProxy.close();gateway?.locals.adminProxy.close();gateway?.locals.searchProxy.close();gateway?.locals.inventoryProxy.close();gateway?.locals.bookingProxy.close();gateway?.locals.paymentProxy.close();
     for(const server of servers.reverse())await new Promise(resolve=>server.close(resolve));
     await reader.stop();await reader.disconnect();await producer.disconnect();await kafkaAdmin.deleteGroups([groupId]);await kafkaAdmin.deleteTopics({topics:[topic]});await kafkaAdmin.disconnect();
     const ids=[administrator?.id,ordinary?.id].filter(Boolean);if(ids.length)await userPrisma.user.deleteMany({where:{id:{in:ids}}});

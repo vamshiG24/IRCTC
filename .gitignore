@@ -7,3 +7,5 @@ coverage/
 *.log
 .DS_Store
 Thumbs.db
+benchmarks/results/*.json
+benchmarks/results/*.md

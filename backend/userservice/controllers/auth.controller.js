@@ -6,6 +6,7 @@ const { createSession, rotateSession, verifyRefreshToken, revokeSession } = requ
 const { setAuthCookies, clearAuthCookies } = require('../utils/authCookies');
 const { withWelcomeEvent } = require('../events/welcomeOutbox');
 const { publicUserFields, cacheUserProfile, getUserProfile, invalidateUserProfile } = require('../utils/userProfile');
+const validateAdminSignupInvite = require('../utils/adminSignupInvite');
 
 function requestError(message, statusCode) {
   return Object.assign(new Error(message), { statusCode });
@@ -43,7 +44,7 @@ async function sendSignupOtp(req, res, next) {
   }
 }
 
-async function signup(req, res, next) {
+async function createAccount(req, res, next, role) {
   try {
     const body = requestBody(req);
     const firstName = validateName(body.firstName, 'firstName');
@@ -70,7 +71,7 @@ async function signup(req, res, next) {
 
     const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
     const user = await prisma.user.create({
-      data: withWelcomeEvent({ firstName, lastName, email, passwordHash, isEmailVerified: true }),
+      data: withWelcomeEvent({ firstName, lastName, email, passwordHash, isEmailVerified: true, role }),
       select: publicUserFields,
     });
 
@@ -85,6 +86,29 @@ async function signup(req, res, next) {
 }
 
 let dummyPasswordHash;
+
+function signup(req, res, next) {
+  return createAccount(req, res, next, 'USER');
+}
+
+function sendAdminSignupOtp(req, res, next) {
+  try {
+    validateAdminSignupInvite(requestBody(req).inviteCode);
+  } catch (error) {
+    return next(error);
+  }
+  return sendSignupOtp(req, res, next);
+}
+
+function adminSignup(req, res, next) {
+  try {
+    // Recheck at account creation; requesting an OTP alone never grants admin access.
+    validateAdminSignupInvite(requestBody(req).inviteCode);
+  } catch (error) {
+    return next(error);
+  }
+  return createAccount(req, res, next, 'ADMIN');
+}
 
 async function login(req, res, next) {
   try {
@@ -179,4 +203,4 @@ async function me(req, res, next) {
   }
 }
 
-module.exports = { sendSignupOtp, signup, login, refresh, logout, me };
+module.exports = { sendSignupOtp, signup, sendAdminSignupOtp, adminSignup, login, refresh, logout, me };

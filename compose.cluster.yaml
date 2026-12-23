@@ -1,0 +1,9 @@
+# Optional multicore HTTP mode. Merge after compose.benchmark.yaml for comparisons.
+services:
+  apigateway:
+    environment:
+      WEB_CONCURRENCY: ${GATEWAY_WORKERS:-auto}
+    stop_grace_period: 30s
+  searchservice:
+    environment:
+      WEB_CONCURRENCY: ${SEARCH_WORKERS:-auto}

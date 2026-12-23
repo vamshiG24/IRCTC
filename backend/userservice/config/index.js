@@ -26,6 +26,7 @@ module.exports = {
   frontendOrigin: process.env.FRONTEND_ORIGIN || 'http://localhost:5173',
   apiOrigin: process.env.API_ORIGIN || `http://localhost:${port}`,
   googleClientId: process.env.GOOGLE_CLIENT_ID,
+  adminSignupInviteCode: process.env.ADMIN_SIGNUP_INVITE_CODE,
   gatewayOrigin: process.env.GATEWAY_ORIGIN || 'http://localhost:3000',
   gatewaySharedSecret: process.env.GATEWAY_SHARED_SECRET,
   gatewayTrustedProxy: process.env.GATEWAY_TRUSTED_PROXY || 'loopback',

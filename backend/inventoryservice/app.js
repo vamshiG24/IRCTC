@@ -1,15 +1,17 @@
 const express=require('express');const helmet=require('helmet');const {ZodError}=require('zod');const {createGatewayContext,requireGatewayAdmin}=require('../shared/gatewayIdentity');
-function createApp({config,runtime,logger,prisma}){
+function createApp({config,runtime,logger,prisma,now}){
  if(!config.gatewaySharedSecret||config.gatewaySharedSecret.length<32)throw new Error('Configure the gateway shared secret');
  const app=express();app.disable('x-powered-by');app.set('trust proxy',config.gatewayTrustedProxy||false);app.use(helmet());
  app.get('/health',(req,res)=>res.json({status:'ok',service:'inventoryservice'}));
  app.get('/ready',async(req,res)=>{const ready=await runtime.ready();res.status(ready?200:503).json({status:ready?'ready':'unavailable',service:'inventoryservice'});});
  if(prisma)app.use('/internal/inventory',require('./routes/searchSnapshot')({prisma,config}));
+ if(prisma)app.use('/internal/bookings',require('./routes/bookingHolds')({prisma,config,now}));
  app.use(createGatewayContext({...config,requireGateway:true}));app.use((req,res,next)=>{res.set('Cache-Control','no-store');if(req.requestId)res.set('X-Request-ID',req.requestId);next();});
  const route=express.Router();
  const handle=fn=>async(req,res,next)=>{try{res.json(await fn(req));}catch(error){next(error);}};
  route.use(async(req,res,next)=>{if(!await runtime.ready())return res.status(503).json({error:{message:'Inventory is initializing or temporarily unavailable'}});next();});
  route.get('/availability',handle(req=>runtime.availability.availability(req.query)));
+ route.get('/seat-map',handle(req=>runtime.availability.seatMap(req.query)));
  route.get('/runs/:id',handle(req=>runtime.availability.details(req.params.id)));
  route.get('/runs/:id/availability',handle(req=>runtime.availability.byRun(req.params.id,req.query)));
  route.post('/runs/:id/cancel',requireGatewayAdmin,express.json({limit:'1kb'}),handle(req=>runtime.runs.cancel(req.params.id,req.body,{userId:req.auth.userId,requestId:req.requestId})));

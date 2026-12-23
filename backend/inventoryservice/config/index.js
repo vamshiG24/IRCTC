@@ -9,6 +9,7 @@ module.exports={
  gatewaySharedSecret:process.env.GATEWAY_SHARED_SECRET,gatewayTrustedProxy:process.env.GATEWAY_TRUSTED_PROXY||'loopback',
  catalogSyncSecret:process.env.CATALOG_SYNC_SECRET,adminServiceUrl:origin(process.env.ADMIN_SERVICE_URL||'http://localhost:3003'),
  inventorySyncSecret:process.env.INVENTORY_SYNC_SECRET,
+ bookingInventorySecret:process.env.BOOKING_INVENTORY_SECRET,bookingHoldSeconds:number('BOOKING_HOLD_SECONDS',300,600),
  windowDays:number('INVENTORY_WINDOW_DAYS',30,90),
  kafkaBrokers:(process.env.KAFKA_BROKERS||'localhost:9092').split(',').map(value=>value.trim()).filter(Boolean),
  kafkaClientId:process.env.KAFKA_CLIENT_ID||'inventoryservice',kafkaGroupId:process.env.KAFKA_GROUP_ID||'irctc-inventory-catalog-v1',

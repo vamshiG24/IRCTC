@@ -1,5 +1,5 @@
 const express = require('express');
-const { sendSignupOtp, signup, login, refresh, logout, me } = require('../controllers/auth.controller');
+const { sendSignupOtp, signup, sendAdminSignupOtp, adminSignup, login, refresh, logout, me } = require('../controllers/auth.controller');
 const createAuthRateLimiter = require('../middleware/authRateLimit');
 const { requireGatewayUser } = require('../../shared/gatewayIdentity');
 const trustedOrigin = require('../middleware/trustedOrigin');
@@ -11,6 +11,8 @@ router.use(trustedOrigin);
 
 router.post('/signup/otp', createAuthRateLimiter('signup-otp', 10), sendSignupOtp);
 router.post('/signup', createAuthRateLimiter('signup', 20), signup);
+router.post('/admin/signup/otp', createAuthRateLimiter('admin-signup-otp', 10), sendAdminSignupOtp);
+router.post('/admin/signup', createAuthRateLimiter('admin-signup', 10), adminSignup);
 router.post('/login', createAuthRateLimiter('login', 20), login);
 router.post('/refresh', createAuthRateLimiter('refresh', 60), refresh);
 router.post('/logout', createAuthRateLimiter('logout', 60), logout);

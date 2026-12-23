@@ -193,3 +193,17 @@ model InventoryAuditLog {
 
   @@map("inventory_audit_logs")
 }
+
+model InventoryHold {
+ bookingId String @id @map("booking_id") @db.Uuid
+ userId String @map("user_id") @db.Uuid
+ runId String? @map("run_id") @db.Uuid
+ requestHash String? @map("request_hash") @db.VarChar(64)
+ status String @db.VarChar(20)
+ expiresAt DateTime? @map("expires_at") @db.Timestamptz(3)
+ snapshot Json? @db.JsonB
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+ updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+ @@index([runId,status,expiresAt])
+ @@map("inventory_holds")
+}

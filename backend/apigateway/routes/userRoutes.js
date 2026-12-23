@@ -1,5 +1,6 @@
 const PUBLIC_ROUTES = new Set([
   'POST /api/v1/auth/signup/otp', 'POST /api/v1/auth/signup', 'POST /api/v1/auth/login',
+  'POST /api/v1/auth/admin/signup/otp', 'POST /api/v1/auth/admin/signup',
   'POST /api/v1/auth/refresh', 'POST /api/v1/auth/logout',
   'GET /api/v1/auth/google/challenge', 'POST /api/v1/auth/google',
 ]);

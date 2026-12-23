@@ -2,7 +2,7 @@
 
 Private service on port **3005**, behind API gateway **3000**. It owns the PostgreSQL database/role `irctc_inventory`. Prisma models describe dated train runs, their stop occurrences, coaches, seats, segment allocations, catalogue snapshots/dependencies, durable jobs, processed events, outbox, startup checkpoint, and cancellation audit history. JWT/session verification stays in the gateway.
 
-This phase implements catalogue consumption, dated inventory initialization, live segment availability reads, run cancellation, and availability-event publication. **Creating holds, confirming/releasing bookings, payments/refunds, and live train-position ingestion are not exposed yet.** The allocation model and expired-hold cleanup prepare for those APIs. Search consumes inventory events and adds cached counts for each journey/class. Use Inventory's API for a fresh check before holding or booking seats.
+This phase implements catalogue consumption, dated inventory initialization, live segment availability reads, run cancellation, and availability-event publication. Booking Service now uses authenticated internal hold/confirm/release APIs and durable saga compensation. Real payment processing/refunds and live train-position ingestion remain deferred. Search consumes inventory events and adds cached counts for each journey/class. Use Inventory's API for a fresh check before holding or booking seats.
 
 ## Start
 
@@ -102,3 +102,15 @@ SELECT event_id,run_id,revision,published_at,attempts FROM inventory_outbox_even
 Tests use a disposable `irctc_inventory_test_<hex>` database and unique Kafka topics/groups; no emails, account changes, or dummy catalogue entries are created in development databases. The suite covers duplicate/stale events, initialization rollback/recovery, segment overlaps/concurrent allocation constraints, hold expiry, metadata changes, cancellation, rolling dates, outbox acknowledgement ambiguity, Kafka/DLQ/database recovery, snapshot bootstrap, HTTP validation and gateway access. Shared catalogue validation remains covered by the Search calendar/validation suite.
 
 The custom range constraint follows [PostgreSQL's range exclusion pattern](https://www.postgresql.org/docs/current/rangetypes.html#RANGETYPES-CONSTRAINT). Prisma schema generation/migrations follow [Prisma's migration workflow](https://www.prisma.io/docs/orm/v7/prisma-migrate/getting-started); the integrity migration preserves constraints not expressible in Prisma schema syntax.
+
+## Booking integration
+
+### Journey seat map
+
+`GET /api/v1/inventory/seat-map` through the gateway requires `scheduleId`, `originDate`, `fromSequence`, `toSequence` and `classCode`. A repeatable-read transaction returns the existing journey/count metadata plus ordered `coaches`, each containing `seatId`, `seatNumber`, `seatType`, `status`, `booked`, `locked` and `selectable`. Statuses are `AVAILABLE`, `LOCKED`, `BOOKED` and `UNAVAILABLE` (non-bookable layout seats). A closed run has no selectable seats. Responses use `Cache-Control: no-store` and contain no passenger, account or booking identifiers.
+
+Only allocations overlapping `[fromSequence,toSequence)` count. Unexpired HELD allocations are locked; BOOKED allocations are booked. On a longer segment, the same seat can be booked on one part and locked on an adjacent part: BOOKED takes display precedence and both flags remain true. Expired/released allocations do not block the map, even before the expiry worker runs. The map is a read snapshot; final authority remains the hold transaction.
+
+Private hold requests accept optional `requestedSeatIds`, with one unique UUID per requested seat. IDs must belong to bookable seats in the requested run/class. Inventory preserves passenger order, rejects incomplete selections without replacement, and binds IDs into hold idempotency. Existing row/advisory locks and PostgreSQL range exclusion constraints protect exact selections across competing clients. Allocation, hold and availability outbox updates commit together. No additional Inventory table is required.
+
+Inventory adds `inventory_holds` with owner/request binding, deadlines and terminal release records. Booking calls private `/internal/bookings/:bookingId/hold`, `/confirm`, and `/release` using `BOOKING_INVENTORY_SECRET`; these routes are not gateway-routed. Hold/create/confirm/release transactions update segment allocations and the existing Search availability outbox together. Group requests are atomic. See the [Booking guide](../bookingservice/README.md) for saga states, compensation, authentication and the deferred Payment contract.

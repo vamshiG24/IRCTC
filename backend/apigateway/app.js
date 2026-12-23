@@ -11,6 +11,8 @@ const userRoutes = require('./routes/userRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const searchRoutes = require('./routes/searchRoutes');
 const inventoryRoutes = require('./routes/inventoryRoutes');
+const bookingRoutes=require('./routes/bookingRoutes');
+const paymentRoutes=require('./routes/paymentRoutes');
 const requireAdmin = require('./middleware/requireAdmin');
 const sanitizeHeaders = require('./middleware/sanitizeHeaders');
 const { createUserServiceProxy } = require('./services/userServiceProxy');
@@ -41,11 +43,13 @@ function createApp({ config, redisClient, logger, rateLimitPrefix = 'apigateway:
   app.locals.searchProxy=searchProxy;
   const inventoryProxy=createUserServiceProxy({config:{...config,userServiceUrl:config.inventoryServiceUrl,upstreamHealthPath:'/ready'},logger,serviceName:'Inventory service'});
   app.locals.inventoryProxy=inventoryProxy;
+  const bookingProxy=createUserServiceProxy({config:{...config,userServiceUrl:config.bookingServiceUrl,upstreamHealthPath:'/ready'},logger,serviceName:'Booking service'});app.locals.bookingProxy=bookingProxy;
+  const paymentProxy=createUserServiceProxy({config:{...config,userServiceUrl:config.paymentServiceUrl,upstreamHealthPath:'/ready'},logger,serviceName:'Payment service'});app.locals.paymentProxy=paymentProxy;
   app.get('/', (req, res) => res.json({ message: 'IRCTC API gateway is running', service: 'apigateway' }));
   app.get('/health', (req, res) => res.json({ status: 'ok', service: 'apigateway' }));
   app.get('/ready', async (req, res) => {
     const upstreamHealthy = redisClient.isReady && proxy.state() !== 'open' && adminProxy.state() !== 'open' &&
-      await proxy.checkHealth() && await adminProxy.checkHealth() && searchProxy.state()!=='open' && await searchProxy.checkHealth() && inventoryProxy.state()!=='open' && await inventoryProxy.checkHealth();
+      await proxy.checkHealth() && await adminProxy.checkHealth() && searchProxy.state()!=='open' && await searchProxy.checkHealth() && inventoryProxy.state()!=='open' && await inventoryProxy.checkHealth() && bookingProxy.state()!=='open' && await bookingProxy.checkHealth() && paymentProxy.state()!=='open' && await paymentProxy.checkHealth();
     const ready = Boolean(upstreamHealthy);
     res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'unavailable', service: 'apigateway', userserviceCircuit: proxy.state(), adminserviceCircuit: adminProxy.state(), searchserviceCircuit: searchProxy.state(), inventoryserviceCircuit:inventoryProxy.state() });
   });
@@ -64,6 +68,8 @@ function createApp({ config, redisClient, logger, rateLimitPrefix = 'apigateway:
   const authorizeAdmin=requireAdmin({authenticate:requireAuth({config,redisClient}),userProxy:proxy});
   app.use(searchRoutes({authorizeAdmin,searchProxy}));
   app.use(inventoryRoutes({authorizeAdmin,inventoryProxy}));
+  app.use(paymentRoutes({authorizeAdmin,authenticate:requireAuth({config,redisClient}),paymentProxy}));
+  app.use(bookingRoutes({authorizeAdmin,authenticate:requireAuth({config,redisClient}),bookingProxy}));
   app.use(adminRoutes({authorizeAdmin,adminProxy}));
   app.use(userRoutes({
     config, authenticate: requireAuth({ config, redisClient }),

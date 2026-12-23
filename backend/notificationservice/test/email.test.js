@@ -50,6 +50,17 @@ describe('notification email delivery with PostgreSQL and stubbed SMTP', () => {
     assert.match(messages[0].html, /&lt;script&gt;/);
     assert.equal(messages[0].html.includes('<script>'), false);
   });
+  it('delivers booking confirmation and cancellation with durable duplicate handling',async()=>{
+    for(const state of ['CONFIRMED','CANCELLED']){
+      const id=randomUUID();eventIds.push(id);
+      const input=notificationEvent(state==='CONFIRMED'?'booking.confirmed.requested':'booking.cancelled.requested',{
+        email:'test@example.com',bookingId:randomUUID(),pnr:'1000000001',state,paymentState:state==='CONFIRMED'?'SUCCEEDED':'REFUNDED',seats:[{coachCode:'S1<script>',seatNumber:'1'}],
+      },id);
+      assert.deepEqual(await handle(input),{status:'sent'});assert.deepEqual(await handle(input),{status:'duplicate'});
+      assert.match(messages.at(-1).text,/not valid for travel/);assert.equal(messages.at(-1).html.includes('<script>'),false);
+    }
+    assert.equal(messages.length,2);
+  });
   it('skips redelivery of an already accepted event', async () => {
     const input = event();
     await handle(input);

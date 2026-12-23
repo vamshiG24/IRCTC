@@ -1,6 +1,6 @@
 # Notification service
 
-This service consumes Kafka OTP/welcome events and sends emails using Gmail/Nodemailer. PostgreSQL is the source of truth for duplicate tracking. Redis is used only by the one-time import script for old markers.
+This service consumes Kafka OTP, welcome, booking confirmation and cancellation events and sends emails using Gmail/Nodemailer. PostgreSQL is the source of truth for duplicate tracking. Redis is used only by the one-time import script for old markers.
 
 ## Database
 
@@ -11,7 +11,7 @@ This service consumes Kafka OTP/welcome events and sends emails using Gmail/Node
 | Column | Purpose |
 | --- | --- |
 | `event_id` | UUID primary key; duplicate identity |
-| `event_type` | OTP/welcome type; unknown for imported legacy markers |
+| `event_type` | OTP/welcome/booking type; unknown for imported legacy markers |
 | `status` | `processing`, `sent`, `expired`, or `failed` |
 | `attempts` | Number of processing claims, not individual SMTP attempts |
 | `lease_owner`, `lease_until` | Worker ownership and recovery deadline |
@@ -71,3 +71,5 @@ ORDER BY created_at DESC;
 ## Tests
 
 Run `npm test` with a separate migrated test database supplied through `DATABASE_URL`. Tests use mocked SMTP and unique event IDs, and clean up their own records. They cover duplicates, concurrent claims, lease renewal/recovery, SQL write retries, lost SQL acknowledgements, database outages, expired OTPs, failure recording, and legacy Redis import. The userservice Kafka pipeline test also uses this store; install dependencies in both services and apply notification SQL migrations to its isolated test database.
+
+Booking emits `booking.confirmed.requested` and `booking.cancelled.requested` on the existing notification topic. Durable Booking jobs resolve the owner’s verified User Service email before publishing. Templates include demo booking ID/PNR, seat labels for confirmation, and payment status. These events use the same PostgreSQL claim/lease/deduplication flow as welcome messages. They do not contain card details or user passwords. See the [workflow guide](../paymentservice/README.md).

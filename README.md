@@ -2,17 +2,23 @@
 
 Railway reservation project using JavaScript and Node.js for the backend.
 
-- `frontend/`: placeholder for the frontend.
+Optional [multicore Gateway and Search HTTP workers](CLUSTERING.md) use Node.js cluster with a single Search background runtime. The default remains single-process for benchmark comparisons.
+
+- `frontend/`: React and JavaScript website with an animated 3D railway, search, authentication, booking, demo payment, tickets and an admin studio. See the [frontend guide](frontend/README.md).
 - `backend/`: contains independent microservices. Each service owns its Node.js package and dependencies.
 - `backend/userservice/`: Express server with Helmet and cookie-parser.
 - `backend/apigateway/`: client entry point with routing, JWT/session authentication, Redis rate limits, and a userservice circuit breaker.
 - `backend/searchservice/`: Elasticsearch-backed public train/station search, Kafka catalogue indexing, durable projection jobs, and private admin snapshot sync; see its [guide](backend/searchservice/README.md).
 - `backend/inventoryservice/`: dated train/coach/seat inventory, live segment availability, Kafka catalogue processing and availability outbox, and admin run cancellation; see its [guide](backend/inventoryservice/README.md).
+- `backend/paymentservice/`: local MOCK payments and Razorpay Test Mode adapter, durable Kafka commands/results, and refunds. See the [complete Postman workflow](backend/paymentservice/README.md).
+- `backend/bookingservice/`: authenticated bookings, segment seat holds, durable saga compensation, admin fares, and demo PNR tickets. See its [guide](backend/bookingservice/README.md).
 - `backend/adminservice/`: admin APIs for catalogue/timetables/coaches, with a dedicated PostgreSQL database, gateway admin-role authorization, and Kafka outbox publishing; see the [API guide](backend/adminservice/API.md).
 - `backend/notificationservice/`: Kafka consumer that sends OTP and welcome emails using Gmail/Nodemailer.
 - `backend/shared/`: notification contracts, OTP encryption, service URL helpers, and reusable gateway identity middleware; no shared database access.
 
-The client entry point is now **`http://localhost:3000`** through `backend/apigateway`. Run `docker compose up -d --build` from the repository root to start the full application. Its [gateway guide](backend/apigateway/README.md) covers token/session validation, circuit-breaker behavior, configuration, and the updated Postman URLs. Notification delivery continues through Kafka.
+The API entry point is **`http://localhost:3000`** through `backend/apigateway`. Run `docker compose up -d --build` from the repository root to start the backend. Its [gateway guide](backend/apigateway/README.md) covers token/session validation, circuit-breaker behavior, configuration, and the Postman URLs. Notification delivery continues through Kafka.
+
+For the React website, run `npm install` and `npm run dev` inside `frontend`, then open **http://localhost:5173**. The frontend proxies API traffic through the gateway and uses the existing HttpOnly cookies. Alternatively, stop the Vite server and run `docker compose --profile web up -d --build` to include the production Nginx frontend on port 5173. Published schedules and configured project fares are required for bookings; destination inspiration is not a fake timetable. The [frontend guide](frontend/README.md) includes setup, Google origin configuration, testing, and available screens.
 
 ## Local infrastructure
 
@@ -445,6 +451,10 @@ Use the [admin API guide](backend/adminservice/API.md) and [Postman collection](
 
 Search APIs are public through gateway port 3000: `GET /api/v1/search/stations?q=...`, `GET /api/v1/search/locations?q=...`, `GET /api/v1/search/trains?from=CODE&to=CODE&date=YYYY-MM-DD`, and `GET /api/v1/search/trains/:trainNumber`. Autocomplete tolerates small spelling errors; `/locations` includes city “All stations” selections. Train searches accept either station codes or city values from those suggestions, including city-to-city searches. Cities group by normalized city and state. The date is the local boarding date. Schedule results and their journey combinations have separate pagination. Rebuilding via `POST /api/v1/search/reindex` requires an ADMIN cookie. Search service has its own gateway circuit breaker and remains private on port 3004. See the [search guide](backend/searchservice/README.md) and [Postman collection](backend/searchservice/postman/IRCTC-Search.postman_collection.json).
 
-The default stack pins Elasticsearch and Kibana to 9.6.0. Open Kibana at <http://localhost:5601>; Elasticsearch ports remain internal unless the host-development override is used. The dedicated `irctc_search` database tracks processed event IDs, projection state, and durable indexing jobs. `irctc-search-catalog-v1` consumes catalogue changes independently of notification delivery. Invalid events go to `irctc.search.dlq.v1`. Initial/periodic sync uses a separate private admin snapshot key, and index rebuilds preserve Kafka offsets and duplicate history. Search also consumes `irctc.inventory.v1` using group `irctc-search-inventory-v1`, projecting exact per-journey/class cached availability into its separate availability index. Inventory remains the live source of truth; holding/booking APIs and live train position are future work. See both service guides for freshness and recovery behavior.
+The default stack pins Elasticsearch and Kibana to 9.6.0. Open Kibana at <http://localhost:5601>; Elasticsearch ports remain internal unless the host-development override is used. The dedicated `irctc_search` database tracks processed event IDs, projection state, and durable indexing jobs. `irctc-search-catalog-v1` consumes catalogue changes independently of notification delivery. Invalid events go to `irctc.search.dlq.v1`. Initial/periodic sync uses a separate private admin snapshot key, and index rebuilds preserve Kafka offsets and duplicate history. Search also consumes `irctc.inventory.v1` using group `irctc-search-inventory-v1`, projecting exact per-journey/class cached availability into its separate availability index. Inventory remains the live source of truth; Booking now reserves/confirms/releases exact seat segments through Inventory; live train position remains future work. See both service guides for freshness and recovery behavior.
 
 Existing local `.env` files were preserved; searchservice has its own ignored database URL. Admin/search share a dedicated `CATALOG_SYNC_SECRET`; search/gateway share the existing gateway key. A persistent random `KIBANA_ENCRYPTION_KEY` belongs in root `.env`. This is a private-network local-development Elastic setup with loopback Kibana binding.
+
+## Mock payments and tickets
+
+Follow the [complete backend payment/booking workflow](backend/paymentservice/README.md) for the private Payment Service, admin fare setup, Postman mock success/failure, cancellation/refund, demo PNR tickets, and booking emails. Default `PAYMENT_MODE=MOCK` needs no Razorpay account or money. The React frontend supports mock payment and optional Razorpay Test Mode checkout. Checkout callback verification and signed webhooks share one PostgreSQL capture/outbox transaction, with Booking deduplicating Kafka results. [Import the Payment collection](backend/paymentservice/postman/IRCTC-Payment.postman_collection.json). Live train tracking remains deferred.

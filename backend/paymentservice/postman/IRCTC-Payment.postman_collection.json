@@ -1,0 +1,259 @@
+{
+  "info": {
+    "name": "IRCTC Payments and Booking Workflow",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Local MOCK payments; no real Razorpay account or charges. Retain gateway login cookies. Configure a dated run and an admin fare first. See paymentservice/README.md."
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "email",
+      "value": ""
+    },
+    {
+      "key": "password",
+      "value": ""
+    },
+    {
+      "key": "runId",
+      "value": ""
+    },
+    {
+      "key": "bookingId",
+      "value": ""
+    },
+    {
+      "key": "revision",
+      "value": "1"
+    },
+    {
+      "key": "razorpayOrderId",
+      "value": ""
+    },
+    {
+      "key": "razorpayPaymentId",
+      "value": ""
+    },
+    {
+      "key": "razorpaySignature",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Login (cookies)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "2. Configure SL fare (ADMIN; example policy)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/bookings/fares",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"classCode\": \"SL\",\n  \"basePaise\": 500,\n  \"perKmPaise\": 100,\n  \"minimumPaise\": 100,\n  \"taxBasisPoints\": 500,\n  \"effectiveFrom\": \"{{$isoTimestamp}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "List fare versions (ADMIN)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/bookings/fares"
+      }
+    },
+    {
+      "name": "3. Create booking",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{$guid}}"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/bookings",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"runId\": \"{{runId}}\",\n  \"fromSequence\": 1,\n  \"toSequence\": 3,\n  \"classCode\": \"SL\",\n  \"passengers\": [\n    {\n      \"name\": \"Alex Kumar\",\n      \"age\": 25,\n      \"gender\": \"OTHER\"\n    }\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(pm.response.code===202||pm.response.code===200){const r=pm.response.json();pm.collectionVariables.set('bookingId',r.data.id);pm.collectionVariables.set('revision',r.data.revision);}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Poll booking",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/bookings/{{bookingId}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "if(pm.response.code===200)pm.collectionVariables.set('revision',pm.response.json().data.revision);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Poll payment until READY",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/payments/bookings/{{bookingId}}"
+      }
+    },
+    {
+      "name": "6. MOCK success",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/payments/bookings/{{bookingId}}/mock",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"outcome\": \"success\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Alternative: MOCK failure (new booking)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/payments/bookings/{{bookingId}}/mock",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"outcome\": \"failure\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Alternative: Verify Razorpay Checkout callback (Test Mode only)",
+      "request": {
+        "method": "POST",
+        "description": "Use the exact three values returned by Razorpay Checkout for this booking and retain the owner's login cookies. No API secret goes in this body. Replays are safe; authorized-only payments return 202 pending capture. Disabled in MOCK mode.",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/api/v1/payments/bookings/{{bookingId}}/verify",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"razorpay_order_id\": \"{{razorpayOrderId}}\",\n  \"razorpay_payment_id\": \"{{razorpayPaymentId}}\",\n  \"razorpay_signature\": \"{{razorpaySignature}}\"\n}",
+          "options": { "raw": { "language": "json" } }
+        }
+      }
+    },
+    {
+      "name": "7. Ticket after CONFIRMED",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/bookings/{{bookingId}}/ticket"
+      }
+    },
+    {
+      "name": "8. Cancel (poll booking first for revision)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/bookings/{{bookingId}}/cancel",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"expectedRevision\": {{revision}}\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "List my bookings",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/api/v1/bookings?page=1&limit=20"
+      }
+    }
+  ]
+}

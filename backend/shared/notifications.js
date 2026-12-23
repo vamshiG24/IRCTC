@@ -2,6 +2,8 @@ const { createCipheriv, createDecipheriv, randomBytes, randomUUID, createHash } 
 
 const OTP_EMAIL = 'signup.otp.requested';
 const WELCOME_EMAIL = 'user.welcome.requested';
+const BOOKING_CONFIRMED_EMAIL = 'booking.confirmed.requested';
+const BOOKING_CANCELLED_EMAIL = 'booking.cancelled.requested';
 
 function encryptionKey(value) {
   if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) {
@@ -37,4 +39,4 @@ function notificationKey(email) {
   return createHash('sha256').update(email.trim().toLowerCase()).digest('hex');
 }
 
-module.exports = { OTP_EMAIL, WELCOME_EMAIL, encryptionKey, encryptOtp, decryptOtp, notificationEvent, notificationKey };
+module.exports = { OTP_EMAIL, WELCOME_EMAIL, BOOKING_CONFIRMED_EMAIL, BOOKING_CANCELLED_EMAIL, encryptionKey, encryptOtp, decryptOtp, notificationEvent, notificationKey };

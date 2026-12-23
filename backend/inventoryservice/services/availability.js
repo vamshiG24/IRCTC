@@ -3,6 +3,7 @@ const classes=z.enum(['SL','3A','2A','1A','CC','2S','EC','3E']);
 const segment={fromSequence:z.coerce.number().int().min(1).max(200),toSequence:z.coerce.number().int().min(2).max(200),classCode:classes.optional()};
 const query=z.object({scheduleId:z.uuid(),originDate:date,...segment}).strict().refine(value=>value.fromSequence<value.toSequence,'Destination must follow boarding stop');
 const runQuery=z.object(segment).strict().refine(value=>value.fromSequence<value.toSequence,'Destination must follow boarding stop');
+const seatMapQuery=z.object({scheduleId:z.uuid(),originDate:date,...segment,classCode:classes}).strict().refine(value=>value.fromSequence<value.toSequence,'Destination must follow boarding stop');
 const fail=(message,statusCode)=>Object.assign(new Error(message),{statusCode});
 async function counts(db,runId,from,to,now,classCode){
  return db.$queryRawUnsafe(`SELECT c.class_code AS "classCode", count(DISTINCT s.id)::int AS total,
@@ -29,6 +30,23 @@ async function response(db,run,input,now){
   saleOpen,asOf:now,classes:values.map(row=>({...row,freeSeats:row.available,available:saleOpen?row.available:0}))}};
 }
 function createAvailability({prisma,now=()=>new Date()}){
+ async function seatMap(input){const value=seatMapQuery.parse(input);return prisma.$transaction(async db=>{
+  const run=await db.trainRun.findUnique({where:{scheduleId_originDate:{scheduleId:value.scheduleId,originDate:dbDate(value.originDate)}}});
+  if(!run){
+   if(await db.inventoryJob.findUnique({where:{scheduleId_originDate:{scheduleId:value.scheduleId,originDate:dbDate(value.originDate)}}}))throw fail('Inventory is being initialized; retry shortly',503);
+   throw fail('No inventory for this journey date',404);
+  }
+  const at=now();const result=await response(db,run,value,at);
+  const coaches=await db.runCoach.findMany({where:{runId:run.id,classCode:value.classCode},orderBy:{position:'asc'},include:{seats:{select:{id:true,seatNumber:true,seatType:true,isBookable:true}}}});
+  const allocations=await db.seatAllocation.findMany({where:{runId:run.id,fromSequence:{lt:value.toSequence},toSequence:{gt:value.fromSequence},OR:[{status:'BOOKED'},{status:'HELD',expiresAt:{gt:at}}]},select:{seatId:true,status:true}});
+  const occupancy=new Map();for(const row of allocations){if(!occupancy.has(row.seatId))occupancy.set(row.seatId,new Set());occupancy.get(row.seatId).add(row.status);}
+  result.data.coaches=coaches.map(coach=>({coachCode:coach.coachCode,position:coach.position,classCode:coach.classCode,seats:coach.seats.sort((a,b)=>a.seatNumber.localeCompare(b.seatNumber,'en',{numeric:true})).map(seat=>{
+   const booked=occupancy.get(seat.id)?.has('BOOKED')||false,locked=occupancy.get(seat.id)?.has('HELD')||false;
+   const status=!seat.isBookable?'UNAVAILABLE':booked?'BOOKED':locked?'LOCKED':'AVAILABLE';
+   return{seatId:seat.id,seatNumber:seat.seatNumber,seatType:seat.seatType,status,booked,locked,selectable:result.data.saleOpen&&status==='AVAILABLE'};
+  })}));
+  return result;
+ },{isolationLevel:'RepeatableRead'});}
  async function availability(input){const value=query.parse(input);return prisma.$transaction(async db=>{
   const run=await db.trainRun.findUnique({where:{scheduleId_originDate:{scheduleId:value.scheduleId,originDate:dbDate(value.originDate)}}});
   if(!run){
@@ -43,6 +61,6 @@ function createAvailability({prisma,now=()=>new Date()}){
   const run=await db.trainRun.findUnique({where:{id}});if(!run)throw fail('Train run not found',404);return response(db,run,value,now());
  },{isolationLevel:'RepeatableRead'});}
  async function details(id){z.uuid().parse(id);const run=await prisma.trainRun.findUnique({where:{id},include:{stops:{orderBy:{sequence:'asc'}},coaches:{orderBy:{position:'asc'}}}});if(!run)throw fail('Train run not found',404);return{data:{...run,originDate:isoDate(run.originDate)}};}
- return{availability,byRun,details};
+ return{availability,byRun,details,seatMap};
 }
 module.exports={createAvailability,counts,fail};

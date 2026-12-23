@@ -1,0 +1,101 @@
+generator client {
+ provider = "prisma-client-js"
+ engineType = "client"
+}
+datasource db {
+ provider = "postgresql"
+}
+model Booking {
+ id String @id @default(uuid()) @db.Uuid
+ userId String @map("user_id") @db.Uuid
+ idempotencyKey String @map("idempotency_key") @db.Uuid
+ requestHash String @map("request_hash") @db.VarChar(64)
+ runId String @map("run_id") @db.Uuid
+ fromSequence Int @map("from_sequence")
+ toSequence Int @map("to_sequence")
+ classCode String @map("class_code") @db.VarChar(4)
+ passengers Json @db.JsonB
+ requestedSeatIds String[] @default([]) @map("requested_seat_ids") @db.Uuid
+ state String @default("RESERVING") @db.VarChar(30)
+ paymentState String @default("NOT_REQUESTED") @map("payment_state") @db.VarChar(30)
+ attemptId String @default(uuid()) @map("attempt_id") @db.Uuid
+ paymentCommandId String @default(uuid()) @map("payment_command_id") @db.Uuid
+ refundCommandId String @default(uuid()) @map("refund_command_id") @db.Uuid
+ paymentReference String? @unique @map("payment_reference") @db.VarChar(150)
+ pnr String? @unique @db.VarChar(10)
+ amountPaise Int? @map("amount_paise")
+ currency String @default("INR") @db.VarChar(3)
+ journey Json? @db.JsonB
+ seats Json? @db.JsonB
+ deadlineAt DateTime @map("deadline_at") @db.Timestamptz(3)
+ holdExpiresAt DateTime? @map("hold_expires_at") @db.Timestamptz(3)
+ cancelRequested Boolean @default(false) @map("cancel_requested")
+ failureCode String? @map("failure_code") @db.VarChar(80)
+ revision Int @default(1)
+ attempts Int @default(0)
+ nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+ lastError String? @map("last_error") @db.VarChar(80)
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+ updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+ events BookingOutboxEvent[]
+ transitions BookingTransition[]
+ @@unique([userId,idempotencyKey])
+ @@index([state,nextAttemptAt])
+ @@index([runId,state])
+ @@map("bookings")
+}
+model BookingOutboxEvent {
+ id String @id @db.Uuid
+ sequence BigInt @unique @default(autoincrement())
+ bookingId String @map("booking_id") @db.Uuid
+ dedupeKey String @unique @map("dedupe_key") @db.VarChar(100)
+ payload Json @db.JsonB
+ publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+ nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+ attempts Int @default(0)
+ booking Booking @relation(fields:[bookingId],references:[id],onDelete:Restrict)
+ @@index([publishedAt,nextAttemptAt])
+ @@map("booking_outbox_events")
+}
+model ProcessedEvent {
+ eventId String @id @map("event_id") @db.Uuid
+ source String @db.VarChar(20)
+ processedAt DateTime @default(now()) @map("processed_at") @db.Timestamptz(3)
+ @@map("processed_events")
+}
+model BookingTransition {
+ id String @id @default(uuid()) @db.Uuid
+ bookingId String @map("booking_id") @db.Uuid
+ fromState String @map("from_state") @db.VarChar(30)
+ toState String @map("to_state") @db.VarChar(30)
+ reason String @db.VarChar(80)
+ revision Int
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+ booking Booking @relation(fields:[bookingId],references:[id],onDelete:Restrict)
+ @@map("booking_transitions")
+}
+model FareRule {
+ id String @id @default(uuid()) @db.Uuid
+ classCode String @map("class_code") @db.VarChar(4)
+ basePaise Int @map("base_paise")
+ perKmPaise Int @map("per_km_paise")
+ minimumPaise Int @map("minimum_paise")
+ taxBasisPoints Int @map("tax_basis_points")
+ effectiveFrom DateTime @map("effective_from") @db.Timestamptz(3)
+ createdBy String @map("created_by") @db.Uuid
+ createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+ @@unique([classCode,effectiveFrom])
+ @@map("fare_rules")
+}
+model BookingNotificationJob {
+ id String @id @default(uuid()) @db.Uuid
+ bookingId String @map("booking_id") @db.Uuid
+ userId String @map("user_id") @db.Uuid
+ type String @db.VarChar(60)
+ payload Json @db.JsonB
+ completedAt DateTime? @map("completed_at") @db.Timestamptz(3)
+ nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+ attempts Int @default(0)
+ @@unique([bookingId,type])
+ @@map("booking_notification_jobs")
+}

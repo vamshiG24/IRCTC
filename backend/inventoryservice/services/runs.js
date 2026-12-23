@@ -20,7 +20,9 @@ function createRunService({prisma,now=()=>new Date()}){
    const worked=await prisma.$transaction(async db=>{
     await catalogLock(db);const due=await db.seatAllocation.findFirst({where:{status:'HELD',expiresAt:{lte:now()}},orderBy:{expiresAt:'asc'}});if(!due)return false;
     await db.$queryRaw`SELECT id FROM train_runs WHERE id=${due.runId}::uuid FOR UPDATE`;
+    const expired=await db.seatAllocation.findMany({where:{runId:due.runId,status:'HELD',expiresAt:{lte:now()}},select:{bookingId:true}});
     const changed=await db.seatAllocation.updateMany({where:{runId:due.runId,status:'HELD',expiresAt:{lte:now()}},data:{status:'EXPIRED'}});
+    await db.inventoryHold.updateMany({where:{bookingId:{in:expired.map(row=>row.bookingId).filter(Boolean)},status:'HELD'},data:{status:'EXPIRED'}});
     if(changed.count){const run=await db.trainRun.update({where:{id:due.runId},data:{revision:{increment:1}}});await recordAvailability(db,run,'HOLDS_EXPIRED',now());}
     return true;
    });if(!worked)break;processed++;
