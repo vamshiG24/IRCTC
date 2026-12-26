@@ -1,6 +1,16 @@
 import { Component, Suspense, lazy, useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { ArrowRight, Heart, Leaf, Menu, MoveUpRight, TrainFront, X } from 'lucide-react';
+import {
+  ArrowRight,
+  ChevronRight,
+  Clock,
+  HelpCircle,
+  Menu,
+  ShieldCheck,
+  Ticket,
+  TrainFront,
+  X,
+} from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { Brand, Button, EmptyState, Loading } from './components/UI';
 import Home from './pages/Home';
@@ -49,71 +59,138 @@ function RequireUser({ children, admin = false }) {
   return children;
 }
 
+function LiveClock() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const date = new Intl.DateTimeFormat('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  })
+    .format(now)
+    .replaceAll(' ', '-');
+  const time = new Intl.DateTimeFormat('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Kolkata',
+  }).format(now);
+  return (
+    <span className="utility-clock" aria-label="Current Indian Standard Time">
+      <Clock size={12} />
+      {date} [{time} IST]
+    </span>
+  );
+}
+
 function Header() {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const location = useLocation();
   useEffect(() => setOpen(false), [location.pathname, location.search]);
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 12);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   return (
-    <>
+    <div className={`header-shell ${scrolled ? 'is-scrolled' : ''}`}>
       <div className="top-ribbon">
-        <span>
-          <Leaf size={12} /> A little less rush. A little more wonder.
-        </span>
-        <span>
-          IRCTC DEMO <i /> MADE FOR THE JOURNEY
-        </span>
-      </div>
-      <header className="site-header container">
-        <Brand />
-        <nav aria-label="Main navigation" className={open ? 'nav-open' : ''}>
-          <NavLink to="/trains">Find a train</NavLink>
-          <Link to="/#explore" onClick={() => setOpen(false)}>
-            Explore India
-          </Link>
-          <NavLink to="/journeys">My journeys</NavLink>
-          <NavLink to="/help">Need a hand?</NavLink>
-          {user?.role === 'ADMIN' ? (
-            <NavLink to="/admin" end>
-              Studio
-            </NavLink>
-          ) : (
-            <NavLink to="/admin/login">Admin login</NavLink>
-          )}
-          {!user && (
-            <NavLink className="mobile-signup" to="/signup">
-              Create account
-            </NavLink>
-          )}
-        </nav>
-        <div className="header-actions">
-          {user ? (
-            <Link className="account-pill" to="/account">
-              <span>{user.firstName.charAt(0)}</span>
-              <strong>Hi, {user.firstName}</strong>
-              <MoveUpRight size={15} />
+        <div className="container top-ribbon-inner">
+          <div className="ribbon-left">
+            <span className="demo-badge">DEMO PORTAL</span>
+            <span className="ribbon-text">
+              Indian Railways e-Ticketing Simulation · Not affiliated with IRCTC
+            </span>
+          </div>
+          <div className="ribbon-right">
+            <LiveClock />
+            <Link to="/help" className="ribbon-link">
+              <HelpCircle size={12} /> Help &amp; FAQ
             </Link>
-          ) : (
-            <>
-              <Link className="header-signup" to="/signup">
-                Create account
+            <Link to={user?.role === 'ADMIN' ? '/admin' : '/admin/login'} className="ribbon-link">
+              <ShieldCheck size={12} /> {user?.role === 'ADMIN' ? 'Admin Studio' : 'Admin Portal'}
+            </Link>
+          </div>
+        </div>
+      </div>
+      <header className="site-header">
+        <div className="container site-header-inner">
+          <Brand />
+          <nav aria-label="Main navigation" className={open ? 'nav-open' : ''}>
+            <NavLink to="/" end>
+              Home
+            </NavLink>
+            <NavLink to="/trains">Book Ticket</NavLink>
+            <NavLink to="/journeys">My Bookings</NavLink>
+            <Link to="/#explore" onClick={() => setOpen(false)}>
+              Routes
+            </Link>
+            <NavLink to="/help">Help &amp; FAQ</NavLink>
+            {user?.role === 'ADMIN' && (
+              <NavLink to="/admin" end>
+                Admin Studio
+              </NavLink>
+            )}
+            <div className="mobile-nav-actions">
+              {user ? (
+                <Link className="button" to="/account">
+                  My Account ({user.firstName}) <ArrowRight size={15} />
+                </Link>
+              ) : (
+                <>
+                  <Link className="button button-outline" to="/signup">
+                    Register
+                  </Link>
+                  <Link className="button button-saffron" to="/login">
+                    Login <ArrowRight size={15} />
+                  </Link>
+                </>
+              )}
+              <Link className="mobile-admin-link" to={user?.role === 'ADMIN' ? '/admin' : '/admin/login'}>
+                <ShieldCheck size={14} /> {user?.role === 'ADMIN' ? 'Admin Studio' : 'Admin Portal'}
               </Link>
-              <Link className="button header-signin" to="/login">
-                Sign in <ArrowRight size={16} />
+            </div>
+          </nav>
+          <div className="header-actions">
+            {user ? (
+              <Link className="account-pill" to="/account">
+                <span className="account-avatar">{user.firstName.charAt(0).toUpperCase()}</span>
+                <span className="account-meta">
+                  <strong>{user.firstName}</strong>
+                  <small>{user.role === 'ADMIN' ? 'Admin' : 'Traveller'}</small>
+                </span>
+                <ChevronRight size={15} />
               </Link>
-            </>
-          )}
-          <button
-            aria-label={open ? 'Close navigation' : 'Open navigation'}
-            aria-expanded={open}
-            className="icon-button mobile-menu"
-            onClick={() => setOpen(!open)}
-          >
-            {open ? <X /> : <Menu />}
-          </button>
+            ) : (
+              <>
+                <Link className="header-register" to="/signup">
+                  Register
+                </Link>
+                <Link className="button button-saffron header-signin" to="/login">
+                  Login <ArrowRight size={15} />
+                </Link>
+              </>
+            )}
+            <button
+              aria-label={open ? 'Close navigation' : 'Open navigation'}
+              aria-expanded={open}
+              className="icon-button mobile-menu"
+              onClick={() => setOpen(!open)}
+            >
+              {open ? <X /> : <Menu />}
+            </button>
+          </div>
         </div>
       </header>
-    </>
+    </div>
   );
 }
 
@@ -124,47 +201,49 @@ function Footer() {
         <div className="footer-brand">
           <Brand light />
           <p>
-            For the places you’ll go.
-            <br />
-            And the stories you’ll bring back.
+            Fast, reliable rail ticket booking simulation with live seat maps, Saga-backed
+            reservations, Kafka notifications, and secure payments.
           </p>
-          <span>
-            <Leaf size={15} /> Enjoy the journey.
-          </span>
+          <div className="footer-trust">
+            <span>
+              <ShieldCheck size={14} /> Secure Checkout
+            </span>
+            <span>
+              <Ticket size={14} /> Instant PNR
+            </span>
+          </div>
         </div>
         <div className="footer-links">
           <div>
-            <h3>Go somewhere</h3>
-            <Link to="/trains">Find a train</Link>
-            <Link to="/#explore">Explore India</Link>
-            <Link to="/journeys">My journeys</Link>
+            <h3>Trains &amp; Booking</h3>
+            <Link to="/trains">Search &amp; Book Trains</Link>
+            <Link to="/#explore">Popular Corridors</Link>
+            <Link to="/journeys">My Bookings &amp; PNR</Link>
           </div>
           <div>
-            <h3>A little help</h3>
-            <Link to="/help">How booking works</Link>
-            <Link to="/help#faq">Questions & answers</Link>
-            <Link to="/account">Your account</Link>
-            <Link to="/signup">Create account</Link>
-            <Link to="/admin/login">Admin login</Link>
+            <h3>Support &amp; Account</h3>
+            <Link to="/help">How Booking Works</Link>
+            <Link to="/help#faq">FAQs</Link>
+            <Link to="/account">My Account</Link>
+            <Link to="/signup">Register</Link>
+            <Link to="/admin/login">Admin Portal</Link>
           </div>
         </div>
         <div className="footer-note">
-          <span className="footer-note-mark">↗</span>
-          <p>
-            There’s always
-            <br />a new <em>somewhere.</em>
-          </p>
-          <Link to="/trains">
-            Let’s find yours <ArrowRight size={16} />
+          <span className="footer-note-mark">
+            <TrainFront size={22} />
+          </span>
+          <h3>Plan your next trip</h3>
+          <p>Search published schedules, pick your berth, and download your demo e-ticket.</p>
+          <Link to="/trains" className="button button-saffron">
+            Search Trains <ArrowRight size={15} />
           </Link>
         </div>
       </div>
       <div className="container footer-bottom">
-        <span>© {new Date().getFullYear()} IRCTC Demo. An independent college project.</span>
-        <span>Demo tickets & payments. Not affiliated with IRCTC or Indian Railways.</span>
-        <span>
-          Made with curiosity <Heart size={12} />
-        </span>
+        <span>© {new Date().getFullYear()} IRCTC Demo. Independent learning project.</span>
+        <span>Demo tickets &amp; test payments only — not affiliated with IRCTC or Indian Railways.</span>
+        <span>Built for Indian Rail e-Ticketing</span>
       </div>
     </footer>
   );

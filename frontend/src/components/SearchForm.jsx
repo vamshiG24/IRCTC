@@ -181,10 +181,10 @@ export default function SearchForm({ initial = {}, compact = false }) {
     >
       {!compact && (
         <div className="search-tabs">
-          <span>
-            <TrainFront size={17} /> Book a train
+          <span className="search-tab-active">
+            <TrainFront size={17} /> BOOK TICKET
           </span>
-          <div className="search-subtitle">Your next story starts here.</div>
+          <div className="search-subtitle">PNR-ready · Live seat inventory · IST timings</div>
         </div>
       )}
       <form onSubmit={submit}>
@@ -230,7 +230,7 @@ export default function SearchForm({ initial = {}, compact = false }) {
                 onChange={(event) => setDate(event.target.value)}
               />
             </div>
-            <span className="field-hint">A good day to get away</span>
+            <span className="field-hint">Select travel date (IST)</span>
           </div>
           <div className="class-field">
             <label className="field-label" htmlFor={compact ? 'results-class' : 'home-class'}>
@@ -248,10 +248,10 @@ export default function SearchForm({ initial = {}, compact = false }) {
                 </option>
               ))}
             </select>
-            <span className="field-hint">Find your kind of comfort</span>
+            <span className="field-hint">Sleeper, AC &amp; Chair Car</span>
           </div>
-          <button className="button search-button" type="submit">
-            <Search size={19} /> Search trains <ArrowRight size={17} />
+          <button className="button button-saffron search-button" type="submit">
+            <Search size={18} /> Search Trains
           </button>
         </div>
         <ErrorNotice>{error}</ErrorNotice>

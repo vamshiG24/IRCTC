@@ -59,14 +59,14 @@ export default function AdminLogin() {
     <main className="auth-page admin-login-page container">
       <section className="admin-login-story" aria-labelledby="studio-title">
         <span className="eyebrow">
-          <ShieldCheck size={16} /> RAILWAY TEAM ACCESS
+          <ShieldCheck size={16} /> IRCTC ADMIN PORTAL
         </span>
         <h1 id="studio-title">
-          Behind every
+          Railway
           <br />
-          great <em>journey.</em>
+          Control <em>Studio.</em>
         </h1>
-        <p>A place for the people who keep the railway moving.</p>
+        <p>Manage stations, routes, trains, schedules, coach layouts, and fares.</p>
         <div className="admin-login-track" aria-hidden="true">
           <span />
           <TrainFront size={56} strokeWidth={1.3} />

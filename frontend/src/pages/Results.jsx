@@ -8,7 +8,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Filter,
-  Leaf,
   RefreshCw,
   TrainFront,
 } from 'lucide-react';
@@ -99,21 +98,21 @@ export default function Results() {
   return (
     <main className="container page-main">
       <div className="page-title">
-        <span className="eyebrow">THE NEXT CHAPTER STARTS HERE</span>
+        <span className="eyebrow">TRAIN SEARCH RESULTS</span>
         <h1>
           {complete ? (
             <>
-              {values.fromLabel || values.from} <ArrowRight size={28} />{' '}
+              {values.fromLabel || values.from} <ArrowRight size={26} />{' '}
               {values.toLabel || values.to}
             </>
           ) : (
-            'Where are we going?'
+            'Search Trains'
           )}
         </h1>
         <p>
           {complete
-            ? `${dateLabel(values.date, { weekday: 'long' })} · A window seat kind of day.`
-            : 'Find a train for your next little escape.'}
+            ? `${dateLabel(values.date, { weekday: 'long' })} · All times displayed in IST.`
+            : 'Choose your origin, destination, and travel date below.'}
         </p>
       </div>
       <SearchForm
@@ -130,7 +129,7 @@ export default function Results() {
           <aside className="filter-panel">
             <div className="filter-title">
               <Filter size={17} />
-              <h2>Your kind of journey</h2>
+              <h2>Filter Results</h2>
             </div>
             <div className="filter-group">
               <h3>Departure time</h3>
@@ -153,9 +152,9 @@ export default function Results() {
               ))}
             </div>
             <div className="filter-tip">
-              <Leaf size={23} />
-              <h3>Slow down. Look outside.</h3>
-              <p>The journey is a lovely part of the destination.</p>
+              <TrainFront size={22} />
+              <h3>Live Seat Check</h3>
+              <p>Exact berth availability is verified again with Inventory before hold.</p>
             </div>
             <p className="small-muted">
               Seat counts are cached. We check with Inventory before reserving your seats.
@@ -170,7 +169,7 @@ export default function Results() {
                 <small>
                   {response?.pagination.total
                     ? `${response.pagination.total} matching train schedules`
-                    : 'Make room for a new adventure.'}
+                    : 'Search published schedules by route.'}
                 </small>
               </div>
               <label className="sort-select">

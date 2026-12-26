@@ -35,11 +35,11 @@ export default function Journeys() {
     <main className="container page-main journeys-page">
       <div className="page-title page-title-actions">
         <div>
-          <span className="eyebrow">A COLLECTION OF GOOD MEMORIES</span>
+          <span className="eyebrow">BOOKING HISTORY &amp; PNR</span>
           <h1>
-            My journeys<span className="brand-dot">.</span>
+            My Bookings<span className="brand-dot">.</span>
           </h1>
-          <p>All your plans, in one happy little place.</p>
+          <p>View confirmed e-tickets, pending payments, refunds, and cancellations.</p>
         </div>
         <Button className="button-outline" onClick={() => setRefresh((v) => v + 1)}>
           <RefreshCw size={16} />
