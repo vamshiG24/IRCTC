@@ -234,24 +234,24 @@ export default function BookingDetail() {
     <main className="container page-main booking-detail">
       <Link className="back-link" to="/journeys">
         <ArrowLeft size={16} />
-        My journeys
+        My Bookings
       </Link>
       <div className="page-title page-title-actions">
         <div>
           <span className="eyebrow">
-            {confirmed ? 'YOUR NEXT CHAPTER IS BOOKED' : 'WE’RE TAKING CARE OF YOUR JOURNEY'}
+            {confirmed ? 'BOOKING CONFIRMED' : 'BOOKING STATUS'}
           </span>
           <h1>
-            {confirmed ? 'You’re going places.' : closed ? 'A change of plans.' : displayState}
+            {confirmed ? 'Booking Confirmed.' : closed ? 'Booking Cancelled.' : displayState}
           </h1>
           <p>
             {confirmed
-              ? 'Your seats are confirmed. A new story awaits.'
+              ? 'Your seats are confirmed and your PNR e-ticket is ready.'
               : refundPaused
                 ? 'Your seats are released. Automatic refund retries are paused.'
                 : closed
-                  ? 'There’s always another journey around the corner.'
-                  : 'Stay here while your reservation is being prepared.'}
+                  ? 'This booking is closed. You can search for another train anytime.'
+                  : 'Please keep this page open while your reservation updates.'}
           </p>
         </div>
         <button

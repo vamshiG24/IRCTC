@@ -24,9 +24,9 @@ export default function SeatMap({
     <section className="seat-map" aria-labelledby="seat-map-title">
       <div className="seat-map-heading">
         <div>
-          <h2 id="seat-map-title">Pick your seats.</h2>
+          <h2 id="seat-map-title">Select Your Seats</h2>
           <p>
-            For {inventory?.from.code} → {inventory?.to.code} only.
+            Coach availability for {inventory?.from.code} → {inventory?.to.code} only.
           </p>
         </div>
         <button

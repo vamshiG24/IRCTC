@@ -22,12 +22,12 @@ export default function Account() {
   return (
     <main className="container page-main account-page">
       <div className="page-title">
-        <span className="eyebrow">YOUR OWN LITTLE CORNER</span>
+        <span className="eyebrow">IRCTC ACCOUNT</span>
         <h1>
-          Hello, {user.firstName}
+          Welcome, {user.firstName}
           <span className="brand-dot">.</span>
         </h1>
-        <p>Here’s to all the places you’ll go.</p>
+        <p>Manage your passenger profile, bookings, and support options.</p>
       </div>
       <div className="account-layout">
         <section className="panel profile-card">
