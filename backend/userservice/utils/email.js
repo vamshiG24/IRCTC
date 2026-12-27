@@ -63,9 +63,10 @@ function normalizeEmail(email) {
   return normalized;
 }
 
-function otpKeys(email) {
+function otpKeys(email, purpose = 'signup') {
   const emailHash = createHash('sha256').update(email).digest('hex');
-  const prefix = `userservice:signup-otp:{${emailHash}}`;
+  const namespace = purpose === 'reset' ? 'reset-otp' : 'signup-otp';
+  const prefix = `userservice:${namespace}:{${emailHash}}`;
   return [`${prefix}:code`, `${prefix}:cooldown`];
 }
 
@@ -80,7 +81,7 @@ function otpDigest(email, otp) {
     .digest('hex');
 }
 
-async function sendOtp(email) {
+async function sendOtp(email, { purpose = 'signup' } = {}) {
   const recipient = normalizeEmail(email);
 
   const otp = randomInt(0, 1000000).toString().padStart(6, '0');
@@ -91,7 +92,7 @@ async function sendOtp(email) {
     otp: encryptOtp(otp, config.notificationEncryptionKey, id),
     expiresAt: new Date(Date.now() + OTP_TTL_SECONDS * 1000).toISOString(),
   }, id);
-  const keys = otpKeys(recipient);
+  const keys = otpKeys(recipient, purpose);
 
   await connectRedis();
   const retryAfter = Number(await redisClient.eval(ISSUE_OTP, {
@@ -121,7 +122,7 @@ async function sendOtp(email) {
   return { expiresIn: OTP_TTL_SECONDS };
 }
 
-async function verifyOtp(email, otp) {
+async function verifyOtp(email, otp, { purpose = 'signup' } = {}) {
   const recipient = normalizeEmail(email);
   if (typeof otp !== 'string' || !/^\d{6}$/.test(otp)) {
     return false;
@@ -130,7 +131,7 @@ async function verifyOtp(email, otp) {
   const digest = otpDigest(recipient, otp);
   await connectRedis();
   const verified = await redisClient.eval(VERIFY_OTP, {
-    keys: [otpKeys(recipient)[0]],
+    keys: [otpKeys(recipient, purpose)[0]],
     arguments: [digest, String(MAX_ATTEMPTS)],
   });
 

@@ -47,7 +47,7 @@ export default function GoogleSignIn({ onSuccess }) {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    (async () => {
+    const startTimer = setTimeout(async () => {
       try {
         await loadGoogle();
         if (!active) return;
@@ -71,18 +71,21 @@ export default function GoogleSignIn({ onSuccess }) {
           width: Math.max(200, Math.min(320, element.current.clientWidth)),
         });
       } catch (e) {
-        if (active)
-          setError(
-            e.status === 503
-              ? 'Google sign-in is not available right now. Use email to continue.'
-              : e.message,
-          );
+        if (!active) return;
+        if (e.status === 502) {
+          setError('Cannot reach the API gateway (HTTP 502). Start Docker / backend services and retry.');
+        } else if (e.status === 503) {
+          setError('Google sign-in is not available right now. Use email to continue.');
+        } else {
+          setError(e.message);
+        }
       } finally {
         if (active) setLoading(false);
       }
-    })();
+    }, 0);
     return () => {
       active = false;
+      clearTimeout(startTimer);
       controller.abort();
     };
   }, [attempt]);

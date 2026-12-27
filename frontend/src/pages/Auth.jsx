@@ -6,7 +6,6 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Leaf,
   Mail,
   ShieldCheck,
   TrainFront,
@@ -95,61 +94,61 @@ export default function Auth({ signup = false, adminSignup = false }) {
     <main className="auth-page container">
       <section className="auth-story">
         <div className="eyebrow">
-          <Leaf size={15} />{' '}
-          {adminSignup ? 'JOIN THE RAILWAY TEAM' : 'A LITTLE ADVENTURE LOOKS GOOD ON YOU'}
+          <ShieldCheck size={15} />{' '}
+          {adminSignup ? 'IRCTC ADMIN ONBOARDING' : 'IRCTC DEMO e-TICKETING ACCOUNT'}
         </div>
         <h1>
-          {adminSignup ? 'Great journeys.' : 'New places.'}
+          {adminSignup ? 'Railway Admin' : 'Fast, secure'}
           <br />
-          {adminSignup ? 'Start with a great ' : 'Familiar '}
-          <span className="serif-word">{adminSignup ? 'team.' : 'feeling.'}</span>
+          {adminSignup ? 'team ' : 'rail '}
+          <span className="serif-word">{adminSignup ? 'access.' : 'booking.'}</span>
         </h1>
         <p>
-          However far you go, a good journey
+          Manage passengers, hold preferred berths,
           <br />
-          always feels like the right beginning.
+          and keep all your PNRs in one place.
         </p>
         <div className="auth-art">
           <DestinationArt city="jaipur" />
           <div className="auth-art-note">
-            <TrainFront size={22} />
-            <span>Next stop: something wonderful.</span>
+            <TrainFront size={20} />
+            <span>Indian Railways e-Ticketing · Demo Portal</span>
           </div>
         </div>
         <span className="auth-story-bottom">
-          A window seat. A fresh perspective. Your next chapter.
+          Verified OTP signup · Instant PNR · Safe demo payments
         </span>
       </section>
       <section className="auth-card">
         <Link className="back-link" to="/">
-          <ArrowLeft size={16} /> Back to exploring
+          <ArrowLeft size={16} /> Back to home
         </Link>
         <nav className="auth-entry-links" aria-label="Account access">
           <Link aria-current={!signup ? 'page' : undefined} to={loginPath}>
-            Sign in
+            Login
           </Link>
           <Link aria-current={signup ? 'page' : undefined} to={signupPath}>
-            {adminSignup ? 'Admin signup' : 'Create account'}
+            {adminSignup ? 'Admin signup' : 'Register'}
           </Link>
         </nav>
         <div className="auth-card-heading">
           <span className="eyebrow">
             {adminSignup
-              ? 'RAILWAY STUDIO'
+              ? 'ADMIN PORTAL'
               : signup
-                ? 'YOUR ADVENTURE STARTS HERE'
-                : 'IT’S GOOD TO SEE YOU'}
+                ? 'NEW TRAVELLER ACCOUNT'
+                : 'IRCTC ACCOUNT LOGIN'}
           </span>
           <h2>
             {step === 'verify'
-              ? 'Check your inbox.'
+              ? 'Verify your email.'
               : step === 'created'
-                ? 'You’re all set.'
+                ? 'Account created.'
                 : signup
                   ? adminSignup
                     ? 'Create admin account.'
-                    : 'Let’s get you going.'
-                  : 'Welcome aboard.'}
+                    : 'Create your account.'
+                  : 'Welcome back.'}
           </h2>
           <p>
             {step === 'verify' ? (
@@ -160,16 +159,16 @@ export default function Auth({ signup = false, adminSignup = false }) {
               adminSignup ? (
                 'Your administrator account is ready. Continue to admin sign in.'
               ) : (
-                'Your account is ready. Sign in to start your journey.'
+                'Your account is ready. Sign in to book train tickets.'
               )
             ) : signup ? (
               adminSignup ? (
                 'Enter your details and the invite code from the project owner.'
               ) : (
-                'Create your account. There’s a whole country waiting.'
+                'Register with your email to book tickets and track PNRs.'
               )
             ) : (
-              'Sign in to pick up where you left off.'
+              'Sign in to search trains, manage bookings, and view PNRs.'
             )}
           </p>
         </div>
@@ -283,9 +282,15 @@ export default function Auth({ signup = false, adminSignup = false }) {
                     </button>
                   </div>
                 </label>
-                {signup && (
+                {signup ? (
                   <p className="small-muted">
                     Make it yours: choose a password with at least 15 characters.
+                  </p>
+                ) : (
+                  <p className="forgot-link-row">
+                    <Link to="/forgot-password" className="text-button">
+                      Forgot password?
+                    </Link>
                   </p>
                 )}
               </>

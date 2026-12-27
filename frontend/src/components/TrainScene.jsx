@@ -40,52 +40,52 @@ function Carriage({ engine = false, ...props }) {
       <Box
         size={[1.85, 0.85, 0.92]}
         position={[0, 0.66, 0]}
-        color={engine ? '#e89462' : '#f5f4e4'}
+        color={engine ? '#f96b1b' : '#f4f7fc'}
         radius={0.16}
       />
-      <Box size={[1.82, 0.14, 0.95]} position={[0, 0.29, 0]} color="#194a45" radius={0.04} />
+      <Box size={[1.82, 0.14, 0.95]} position={[0, 0.29, 0]} color="#0b2559" radius={0.04} />
       <Box
         size={[1.72, 0.14, 0.88]}
         position={[0, 1.11, 0]}
-        color={engine ? '#f9c68f' : '#bad3c5'}
+        color={engine ? '#071a3d' : '#163f8c'}
         radius={0.05}
       />
       {[-1, 1].map((side) => (
         <group key={side} position={[0, 0, side * 0.47]}>
           <mesh position={[0, 0.53, 0]}>
             <boxGeometry args={[1.73, 0.08, 0.015]} />
-            <meshStandardMaterial color={engine ? '#f6dcaa' : '#df9966'} />
+            <meshStandardMaterial color={engine ? '#ffffff' : '#f96b1b'} />
           </mesh>
           {[-0.57, -0.12, 0.33].map((x) => (
             <Box
               key={x}
               size={[0.31, 0.3, 0.035]}
               position={[x, 0.85, 0]}
-              color="#235a59"
+              color="#071a3d"
               radius={0.04}
             />
           ))}
           <Box
             size={[0.14, 0.57, 0.025]}
             position={[0.69, 0.71, 0]}
-            color={engine ? '#bc694a' : '#8cb6a7'}
+            color={engine ? '#d14e0a' : '#255bb3'}
             radius={0.015}
           />
           {[-0.58, 0.58].map((x) => (
             <mesh key={x} position={[x, 0.19, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
               <cylinderGeometry args={[0.2, 0.2, 0.13, 12]} />
-              <meshStandardMaterial color="#24433d" />
+              <meshStandardMaterial color="#12213d" />
             </mesh>
           ))}
         </group>
       ))}
       {engine && (
         <>
-          <Box size={[0.06, 0.28, 0.65]} position={[0.93, 0.87, 0]} color="#204c48" radius={0.02} />
+          <Box size={[0.06, 0.28, 0.65]} position={[0.93, 0.87, 0]} color="#0b2559" radius={0.02} />
           {[-0.27, 0.27].map((z) => (
             <mesh key={z} position={[0.96, 0.5, z]} rotation={[0, Math.PI / 2, 0]}>
               <cylinderGeometry args={[0.065, 0.065, 0.025, 12]} />
-              <meshStandardMaterial color="#ffedc1" emissive="#f6c57d" emissiveIntensity={0.8} />
+              <meshStandardMaterial color="#fff3d1" emissive="#f96b1b" emissiveIntensity={1.2} />
             </mesh>
           ))}
         </>
@@ -200,16 +200,16 @@ function Station() {
           radius={0.025}
         />
       ))}
-      <Box size={[1.05, 0.07, 0.8]} position={[1.1, 1, 0]} color="#2c6858" />
+      <Box size={[1.05, 0.07, 0.8]} position={[1.1, 1, 0]} color="#0b2559" />
       {[0.72, 1.48].map((x) => (
         <mesh key={x} position={[x, 0.52, 0.28]}>
           <cylinderGeometry args={[0.035, 0.035, 0.95, 6]} />
-          <meshStandardMaterial color="#4f7566" />
+          <meshStandardMaterial color="#2e528f" />
         </mesh>
       ))}
       <group position={[-2.1, 0, 0.1]}>
-        <Box size={[0.08, 1.05, 0.08]} position={[0, 0.5, 0]} color="#626e5b" />
-        <Box size={[0.85, 0.3, 0.12]} position={[0, 1, 0]} color="#f3d58b" />
+        <Box size={[0.08, 1.05, 0.08]} position={[0, 0.5, 0]} color="#3a4c6b" />
+        <Box size={[0.85, 0.3, 0.12]} position={[0, 1, 0]} color="#f96b1b" />
       </group>
     </group>
   );

@@ -13,6 +13,7 @@ const { encryptionKey } = require('../shared/notifications');
 const reqLogger = require('./middleware/reqLogger');
 const errorHandler = require('./middleware/errorHandler');
 const authRoutes = require('./routes/auth.route');
+const userRoutes = require('./routes/user.route');
 const gatewayContext = require('./middleware/gatewayContext');
 
 const app = express();
@@ -40,6 +41,7 @@ app.get('/health', (req, res) => {
 
 app.use('/internal', require('./routes/internal.route'));
 app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/users', userRoutes);
 
 if (config.nodeEnv !== 'production') {
   app.use('/auth/google-test', require('./routes/googleTest.route'));

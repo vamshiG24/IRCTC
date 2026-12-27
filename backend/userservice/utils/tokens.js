@@ -38,6 +38,10 @@ function sessionKey(sessionId) {
   return `userservice:session:${sessionId}`;
 }
 
+function userSessionsKey(userId) {
+  return `userservice:user-sessions:${userId}`;
+}
+
 function tokenHash(token) {
   return createHash('sha256').update(token).digest('hex');
 }
@@ -77,9 +81,13 @@ async function createSession(userId) {
   const sessionId = randomUUID();
   const tokens = issueTokens(userId, sessionId);
   await connectRedis();
-  await redisClient.set(sessionKey(sessionId), JSON.stringify({
-    userId, refreshHash: tokenHash(tokens.refreshToken),
-  }), { EX: REFRESH_TOKEN_SECONDS });
+  await redisClient.multi()
+    .set(sessionKey(sessionId), JSON.stringify({
+      userId, refreshHash: tokenHash(tokens.refreshToken),
+    }), { EX: REFRESH_TOKEN_SECONDS })
+    .sAdd(userSessionsKey(userId), sessionId)
+    .expire(userSessionsKey(userId), REFRESH_TOKEN_SECONDS)
+    .exec();
   return tokens;
 }
 
@@ -97,15 +105,68 @@ async function rotateSession(refreshToken) {
     ],
   });
   if (Number(result) !== 1) throw authError('Invalid or expired refresh token');
+  await redisClient.multi()
+    .sAdd(userSessionsKey(claims.sub), claims.sid)
+    .expire(userSessionsKey(claims.sub), REFRESH_TOKEN_SECONDS)
+    .exec();
   return tokens;
 }
 
-async function revokeSession(sessionId) {
+async function revokeSession(sessionId, userId) {
   await connectRedis();
+  let ownerId = userId;
+  if (!ownerId) {
+    try {
+      const stored = await redisClient.get(sessionKey(sessionId));
+      if (stored) ownerId = JSON.parse(stored)?.userId;
+    } catch { /* Best-effort index cleanup. */ }
+  }
   await redisClient.del(sessionKey(sessionId));
+  if (ownerId) {
+    await redisClient.sRem(userSessionsKey(ownerId), sessionId);
+  }
+}
+
+async function revokeAllUserSessions(userId, { exceptSessionId } = {}) {
+  await connectRedis();
+  const setKey = userSessionsKey(userId);
+  const sessionIds = await redisClient.sMembers(setKey);
+  let revokedCount = 0;
+  for (const sessionId of sessionIds) {
+    if (exceptSessionId && sessionId === exceptSessionId) continue;
+    const deleted = await redisClient.del(sessionKey(sessionId));
+    revokedCount += Number(deleted);
+    await redisClient.sRem(setKey, sessionId);
+  }
+  if (!exceptSessionId) {
+    await redisClient.del(setKey);
+  } else {
+    const remaining = await redisClient.sCard(setKey);
+    if (remaining === 0) await redisClient.del(setKey);
+  }
+  return revokedCount;
+}
+
+async function listUserSessions(userId, currentSessionId) {
+  await connectRedis();
+  const setKey = userSessionsKey(userId);
+  const sessionIds = await redisClient.sMembers(setKey);
+  const active = [];
+  const stale = [];
+  for (const sessionId of sessionIds) {
+    const ttl = await redisClient.ttl(sessionKey(sessionId));
+    if (ttl > 0) {
+      active.push({ id: sessionId, isCurrent: sessionId === currentSessionId, expiresInSeconds: ttl });
+    } else {
+      stale.push(sessionId);
+    }
+  }
+  if (stale.length) await redisClient.sRem(setKey, stale);
+  return active.sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || b.expiresInSeconds - a.expiresInSeconds);
 }
 
 module.exports = {
   ACCESS_TOKEN_SECONDS, REFRESH_TOKEN_SECONDS,
   createSession, rotateSession, verifyRefreshToken, revokeSession,
+  revokeAllUserSessions, listUserSessions,
 };

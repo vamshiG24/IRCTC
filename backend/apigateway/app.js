@@ -72,7 +72,7 @@ function createApp({ config, redisClient, logger, rateLimitPrefix = 'apigateway:
   app.use(bookingRoutes({authorizeAdmin,authenticate:requireAuth({config,redisClient}),bookingProxy}));
   app.use(adminRoutes({authorizeAdmin,adminProxy}));
   app.use(userRoutes({
-    config, authenticate: requireAuth({ config, redisClient }),
+    config, authenticate: requireAuth({ config, redisClient }), authorizeAdmin,
     optionalAuthenticate: requireAuth({ config, redisClient, optional: true }), authLimiter, proxy,
   }));
   app.use((req, res) => res.status(404).json({ error: { message: 'Gateway route not found' } }));

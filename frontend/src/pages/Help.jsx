@@ -42,14 +42,14 @@ export default function Help() {
     <main className="container page-main help-page">
       <div className="help-hero">
         <span className="eyebrow">
-          <Compass size={15} /> A LITTLE HELP ALONG THE WAY
+          <Compass size={15} /> IRCTC DEMO SUPPORT
         </span>
         <h1>
-          Good questions.
+          Help &amp; Frequently
           <br />
-          <span className="serif-word">Clear answers.</span>
+          <span className="serif-word">Asked Questions.</span>
         </h1>
-        <p>Everything you need for a smoother little adventure.</p>
+        <p>Everything you need to know about search, seat holds, payments, PNR, and cancellations.</p>
       </div>
       <div className="help-cards">
         {[
