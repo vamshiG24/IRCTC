@@ -111,7 +111,7 @@ export default function Auth({ signup = false, adminSignup = false }) {
         <div className="auth-art">
           <DestinationArt city="jaipur" />
           <div className="auth-art-note">
-            <TrainFront size={22} />
+            <TrainFront size={20} />
             <span>Indian Railways e-Ticketing · Demo Portal</span>
           </div>
         </div>
@@ -282,9 +282,15 @@ export default function Auth({ signup = false, adminSignup = false }) {
                     </button>
                   </div>
                 </label>
-                {signup && (
+                {signup ? (
                   <p className="small-muted">
                     Make it yours: choose a password with at least 15 characters.
+                  </p>
+                ) : (
+                  <p className="forgot-link-row">
+                    <Link to="/forgot-password" className="text-button">
+                      Forgot password?
+                    </Link>
                   </p>
                 )}
               </>

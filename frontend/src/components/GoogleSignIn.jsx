@@ -47,7 +47,6 @@ export default function GoogleSignIn({ onSuccess }) {
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    // Defer by a tick so React StrictMode's synchronous double-mount doesn't race challenge cookies.
     const startTimer = setTimeout(async () => {
       try {
         await loadGoogle();

@@ -6,7 +6,7 @@ export function Brand({ light = false }) {
   return (
     <Link to="/" className={`brand ${light ? 'brand-light' : ''}`} aria-label="IRCTC Demo home">
       <span className="brand-mark">
-        <TrainFront size={22} strokeWidth={2} />
+        <TrainFront size={22} strokeWidth={2.1} />
       </span>
       <span className="brand-text">
         <span className="brand-name">

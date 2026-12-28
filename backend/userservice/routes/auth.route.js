@@ -4,6 +4,7 @@ const createAuthRateLimiter = require('../middleware/authRateLimit');
 const { requireGatewayUser } = require('../../shared/gatewayIdentity');
 const trustedOrigin = require('../middleware/trustedOrigin');
 const { googleChallenge, googleLogin } = require('../controllers/google.controller');
+const { requestPasswordResetOtp, resetPassword } = require('../controllers/user.controller');
 
 const router = express.Router();
 
@@ -16,6 +17,8 @@ router.post('/admin/signup', createAuthRateLimiter('admin-signup', 10), adminSig
 router.post('/login', createAuthRateLimiter('login', 20), login);
 router.post('/refresh', createAuthRateLimiter('refresh', 60), refresh);
 router.post('/logout', createAuthRateLimiter('logout', 60), logout);
+router.post('/password/reset/otp', createAuthRateLimiter('reset-otp', 10), requestPasswordResetOtp);
+router.post('/password/reset', createAuthRateLimiter('reset-password', 10), resetPassword);
 router.get('/me', requireGatewayUser, me);
 router.get('/google/challenge', createAuthRateLimiter('google-challenge', 30), googleChallenge);
 router.post('/google', createAuthRateLimiter('google-login', 20), googleLogin);

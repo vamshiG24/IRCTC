@@ -169,7 +169,7 @@ export default function Results() {
                 <small>
                   {response?.pagination.total
                     ? `${response.pagination.total} matching train schedules`
-                    : 'Search published schedules by route.'}
+                    : 'Make room for a new adventure.'}
                 </small>
               </div>
               <label className="sort-select">

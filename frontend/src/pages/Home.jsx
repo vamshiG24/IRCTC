@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import {
   ArrowRight,
+  Armchair,
   Clock,
   Compass,
   CreditCard,
@@ -11,11 +12,12 @@ import {
   Sparkles,
   Ticket,
   TrainFront,
+  Zap,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import SearchForm from '../components/SearchForm';
 import DestinationArt from '../components/DestinationArt';
-import { localDate } from '../lib/format';
+import { localDate, travelClasses } from '../lib/format';
 import { query } from '../lib/api';
 
 const TrainScene = lazy(() => import('../components/TrainScene'));
@@ -30,7 +32,6 @@ const destinations = [
     fromLabel: 'New Delhi',
     toLabel: 'Jaipur',
     label: 'Direct express corridor to Rajasthan',
-    number: '01',
   },
   {
     key: 'mumbai',
@@ -40,8 +41,7 @@ const destinations = [
     to: 'CSMT',
     fromLabel: 'Pune',
     toLabel: 'Mumbai',
-    label: 'Frequent intercity & express trains',
-    number: '02',
+    label: 'Frequent intercity & superfast trains',
   },
   {
     key: 'agra',
@@ -52,7 +52,6 @@ const destinations = [
     fromLabel: 'New Delhi',
     toLabel: 'Agra Cantt',
     label: 'Fast daytime journeys to Taj City',
-    number: '03',
   },
   {
     key: 'bengaluru',
@@ -63,7 +62,6 @@ const destinations = [
     fromLabel: 'Chennai',
     toLabel: 'Bengaluru',
     label: 'Superfast Shatabdi & express services',
-    number: '04',
   },
 ];
 
@@ -71,25 +69,25 @@ const quickServices = [
   {
     icon: TrainFront,
     title: 'Search & Book',
-    text: 'Find published schedules by station, date & class.',
+    text: 'Find schedules by station, date & class.',
     to: '/trains',
   },
   {
     icon: Ticket,
     title: 'My Bookings',
-    text: 'View tickets, check PNR status, or cancel trips.',
+    text: 'Check PNR, download e-tickets or cancel.',
     to: '/journeys',
   },
   {
-    icon: CreditCard,
-    title: 'Safe Payments',
-    text: 'Demo checkout & Razorpay test mode with refunds.',
-    to: '/help#faq',
+    icon: Armchair,
+    title: 'Seat Map Selection',
+    text: 'Pick exact berths directly from each coach.',
+    to: '/trains',
   },
   {
     icon: HelpCircle,
-    title: 'Help & FAQ',
-    text: 'Answers on seat holds, expiry, PNR & cancellation.',
+    title: 'Help & Refunds',
+    text: 'Hold timers, cancellations & FAQ support.',
     to: '/help',
   },
 ];
@@ -99,30 +97,36 @@ export default function Home() {
     <>
       <section className="irctc-hero">
         <div className="irctc-hero-pattern" aria-hidden="true" />
+        <div className="irctc-hero-glow" aria-hidden="true" />
         <div className="container irctc-hero-grid">
           <div className="irctc-hero-copy">
             <span className="irctc-hero-badge">
-              <TrainFront size={14} /> INDIAN RAILWAYS e-TICKETING · DEMO
+              <Zap size={13} /> INDIAN RAILWAYS · NEXT-GEN e-TICKETING
             </span>
             <h1>
               Book Train Tickets
               <br />
-              <span>Across India.</span>
+              <span>Smarter &amp; Faster.</span>
             </h1>
             <p>
-              Search trains, view live coach seat maps, hold your preferred berth, and get an
-              instant PNR e-ticket — powered by microservices, Kafka, and Saga orchestration.
+              Search published train schedules, inspect live coach berth maps, lock seats with
+              Saga-backed reliability, and receive instant PNR e-tickets.
             </p>
-            <div className="irctc-hero-pills">
-              <span>
-                <ShieldCheck size={15} /> Verified Seat Holds
-              </span>
-              <span>
-                <Ticket size={15} /> Instant PNR
-              </span>
-              <span>
-                <Clock size={15} /> 5-Min Payment Window
-              </span>
+            <div className="irctc-hero-metrics">
+              <div>
+                <strong>8 Classes</strong>
+                <span>SL · 3A · 2A · 1A · CC</span>
+              </div>
+              <i />
+              <div>
+                <strong>Live Seat Map</strong>
+                <span>Pick exact berths</span>
+              </div>
+              <i />
+              <div>
+                <strong>Instant PNR</strong>
+                <span>Auto-refund Saga</span>
+              </div>
             </div>
           </div>
 
@@ -145,8 +149,12 @@ export default function Home() {
                 </Suspense>
               </div>
               <div className="irctc-stage-bottom">
-                <span>SL · 3A · 2A · 1A · CC · 2S · EC · 3E</span>
-                <span>IST TIMETABLE</span>
+                <span>
+                  <Clock size={12} /> 5-Min Seat Hold Window
+                </span>
+                <span>
+                  <ShieldCheck size={12} /> IST Timetable
+                </span>
               </div>
             </div>
           </div>
@@ -172,6 +180,25 @@ export default function Home() {
         ))}
       </section>
 
+      <section className="container irctc-classes" aria-label="Travel classes">
+        <div className="irctc-classes-header">
+          <span className="eyebrow">SUPPORTED TRAVEL CLASSES</span>
+          <span>Click any class to search trains</span>
+        </div>
+        <div className="irctc-class-grid">
+          {Object.entries(travelClasses).map(([code, label]) => (
+            <Link
+              key={code}
+              to={`/trains?${query({ from: 'NDLS', to: 'JP', fromLabel: 'New Delhi', toLabel: 'Jaipur', date: localDate(1), classCode: code })}`}
+              className="irctc-class-chip"
+            >
+              <strong>{code}</strong>
+              <span>{label}</span>
+            </Link>
+          ))}
+        </div>
+      </section>
+
       <section className="destinations container" id="explore">
         <div className="section-heading">
           <div>
@@ -179,10 +206,10 @@ export default function Home() {
               <Compass size={15} /> POPULAR RAIL CORRIDORS
             </div>
             <h2>Top routes across the network</h2>
-            <p>Pick a corridor below to check published schedules and available classes.</p>
+            <p>Jump straight into high-demand corridors with one click.</p>
           </div>
           <Link to="/trains" className="button button-outline">
-            All Trains <ArrowRight size={16} />
+            Explore All Trains <ArrowRight size={16} />
           </Link>
         </div>
         <div className="destination-grid" id="destination-grid">
@@ -210,8 +237,8 @@ export default function Home() {
           ))}
         </div>
         <p className="inspiration-note">
-          <MapPin size={13} /> Sample corridor shortcuts. Actual search results come from schedules
-          published in the Admin Studio.
+          <MapPin size={13} /> Sample corridor shortcuts. Search results come from schedules
+          published in Railway Control Studio.
         </p>
       </section>
 
@@ -219,11 +246,10 @@ export default function Home() {
         <div className="journey-intro">
           <span className="eyebrow">HOW e-TICKETING WORKS</span>
           <h2>
-            Fast booking.
-            <br />
-            <span className="serif-word">Zero guesswork.</span>
+            Three steps to a<br />
+            <span className="serif-word">confirmed ticket.</span>
           </h2>
-          <p>Reserve, pay, and travel with reliable status tracking at every step.</p>
+          <p>Atomic seat holds, protected checkout, and automatic refunds on late payments.</p>
           <Link to="/trains" className="button button-saffron">
             Book a Ticket <ArrowRight size={16} />
           </Link>
@@ -234,19 +260,19 @@ export default function Home() {
               Compass,
               '01',
               'Search trains & availability',
-              'Choose origin, destination, date, and preferred class to see published train runs.',
+              'Enter origin, destination, date, and class to compare departure times and durations.',
             ],
             [
-              Ticket,
+              CreditCard,
               '02',
-              'Select seats & hold fare',
-              'Pick exact berths from the coach map and add up to 6 passengers while seats are held.',
+              'Select berths & complete payment',
+              'Pick exact seats on the coach map and pay securely within the 5-minute hold window.',
             ],
             [
               Sparkles,
               '03',
-              'Pay & download e-ticket',
-              'Complete checkout within the hold window to get your PNR and confirmation email.',
+              'Receive PNR & e-ticket',
+              'Instant booking confirmation, printable e-ticket, and async email delivery via Kafka.',
             ],
           ].map(([Icon, number, title, text]) => (
             <div className="journey-step" key={number}>
@@ -269,7 +295,7 @@ export default function Home() {
         </div>
         <div>
           <span className="eyebrow">READY TO TRAVEL?</span>
-          <h2>Plan your next train journey today.</h2>
+          <h2>Search trains and book your next journey in seconds.</h2>
         </div>
         <a className="button button-saffron" href="#find-train">
           Search Trains <ArrowRight size={17} />
