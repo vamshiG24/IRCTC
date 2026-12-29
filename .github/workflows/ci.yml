@@ -1,0 +1,100 @@
+# Checks every change: tests the backend and the website, then builds all Docker images.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # adds a "Run workflow" button on GitHub
+
+# The jobs only read the code.
+permissions:
+  contents: read
+
+# A newer push to the same branch cancels the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/*/package-lock.json
+
+      - name: Start PostgreSQL, Redis, Kafka and Elasticsearch
+        run: docker compose -f ci/compose.yaml up -d --wait
+
+      - name: Install the services
+        run: |
+          for service in backend/*/package.json; do
+            npm ci --prefix "$(dirname "$service")" --no-audit --no-fund
+          done
+
+      - name: Generate the database clients
+        env:
+          DATABASE_URL: postgresql://build:build@localhost:5432/build # only its format is checked
+        run: |
+          for schema in backend/*/prisma/schema.prisma; do
+            npm run prisma:generate --prefix "$(dirname "$(dirname "$schema")")"
+          done
+
+      - name: Run the tests
+        run: node ci/runBackendTests.js
+
+      - name: Show the database logs
+        if: failure()
+        run: docker compose -f ci/compose.yaml logs --tail 60
+
+  frontend:
+    name: Website tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci --prefix frontend --no-audit --no-fund
+
+      - name: Check the formatting of all code
+        run: >-
+          node frontend/node_modules/prettier/bin/prettier.cjs --check
+          "backend/**/*.js" "ci/**/*.js" "benchmarks/**/*.{js,cjs}"
+          "frontend/{src,test}/**/*.{js,jsx}" frontend/vite.config.js
+
+      - run: npm test --prefix frontend
+
+      - run: npm run build --prefix frontend
+
+  images:
+    name: Docker images
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # Compose needs these files to exist. The example values are never used to run anything.
+      - name: Create settings from the examples
+        run: |
+          for example in .env.example backend/*/.env.example; do
+            cp "$example" "${example%.example}"
+          done
+
+      - name: Build every image
+        env:
+          KIBANA_ENCRYPTION_KEY: not-a-real-key-only-needed-to-read-compose # empty in the example
+        run: docker compose --profile web build

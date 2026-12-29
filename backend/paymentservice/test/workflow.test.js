@@ -38,6 +38,7 @@ const { createMaterializer } = require('../../inventoryservice/services/material
 const { fixture, event } = require('../../inventoryservice/test/fixtures');
 const { sign } = require('../../shared/paymentContract');
 const { verifyWebhook, createProvider } = require('../services/provider');
+const { createTopics } = require('../../shared/test/createTopics');
 
 const {
   renderEmail,
@@ -851,14 +852,14 @@ describe(
 
       try {
         await admin.connect();
-        await admin.createTopics({
-          waitForLeaders: true,
-          topics: [commandTopic, eventTopic, inventoryTopic, dlqTopic].map((topic) => ({
+        await createTopics(
+          admin,
+          [commandTopic, eventTopic, inventoryTopic, dlqTopic].map((topic) => ({
             topic,
             numPartitions: 1,
             replicationFactor: 1,
           })),
-        });
+        );
         await producer.connect();
         await runtime.start();
         await consumer.start();

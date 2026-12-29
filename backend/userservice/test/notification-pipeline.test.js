@@ -23,6 +23,7 @@ const { pool: notificationPool } = require('../../notificationservice/config/dat
 const { createProcessedEventStore } = require('../../notificationservice/services/processedEvents');
 const { createNotificationConsumer } = require('../../notificationservice/consumers/notifications');
 const { WELCOME_EMAIL, notificationEvent } = require('../../shared/notifications');
+const { createTopics } = require('../../shared/test/createTopics');
 
 describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 60000 }, () => {
   const dlqTopic = `irctc-test-dlq-${suffix}`;
@@ -45,15 +46,15 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
     logger.silent = true;
     await connectRedis();
     await admin.connect();
-    await admin.createTopics({
-      waitForLeaders: true,
-      topics: [config.notificationTopic, dlqTopic].map((topic) => ({
+    await createTopics(
+      admin,
+      [config.notificationTopic, dlqTopic].map((topic) => ({
         topic,
         numPartitions: 1,
         replicationFactor: 1,
         configEntries: [{ name: 'retention.ms', value: '3600000' }],
       })),
-    });
+    );
     const app = express();
     app.use(express.json());
     app.post('/signup/otp', sendSignupOtp);

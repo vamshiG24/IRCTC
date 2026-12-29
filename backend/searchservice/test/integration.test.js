@@ -45,6 +45,7 @@ const internalRoutes = require('../../userservice/routes/internal.route');
 const { fixture, event } = require('./fixtures');
 const logger = { info() {}, warn() {}, error() {} };
 const { cityKey } = require('../services/locations');
+const { createTopics } = require('../../shared/test/createTopics');
 
 describe(
   'search projection, real Elasticsearch, Kafka recovery, bootstrap, and gateway',
@@ -113,7 +114,11 @@ describe(
     async function drain() {
       const end = Date.now() + 30000;
       while (await projection.pending()) {
-        await indexer.run({ limit: 500 });
+        // PostgreSQL cancels an attempt (code 40001) when newer data arrives at the same moment.
+        // The job stays in the queue, so it is tried again, as the real worker does.
+        await indexer.run({ limit: 500 }).catch((error) => {
+          if (error.code !== '40001') throw error;
+        });
         if (Date.now() > end) throw new Error('Index jobs did not drain');
       }
 
@@ -146,14 +151,14 @@ describe(
       await pool.query('SELECT event_id FROM processed_events LIMIT 0');
       await indexStore.ensure();
       await admin.connect();
-      await admin.createTopics({
-        waitForLeaders: true,
-        topics: [topic, dlqTopic].map((value) => ({
+      await createTopics(
+        admin,
+        [topic, dlqTopic].map((value) => ({
           topic: value,
           numPartitions: 1,
           replicationFactor: 1,
         })),
-      });
+      );
       await producer.connect();
       await reader.connect();
       await reader.subscribe({ topic: dlqTopic, fromBeginning: true });

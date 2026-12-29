@@ -41,6 +41,7 @@ const { createInventoryIndex, createInventoryIndexer } = require('../services/in
 const { createInventoryConsumer } = require('../consumers/inventory');
 const { createInventorySync } = require('../services/inventorySync');
 const { createInventoryReader } = require('../services/inventoryReader');
+const { createTopics } = require('../../shared/test/createTopics');
 const logger = { info() {}, warn() {}, error() {} };
 const clock = new Date('2030-01-06T12:00:00Z');
 describe(
@@ -103,10 +104,15 @@ describe(
       throw new Error('Timed out: ' + label);
     };
 
+    // Indexes everything that is waiting. A newer count can arrive while an older one is being
+    // indexed. PostgreSQL then cancels that attempt (code 40001) and the job stays in the queue,
+    // so it is tried again, as the real worker does.
     async function drain() {
       const end = Date.now() + 30000;
       while (await projection.pending()) {
-        await indexer.run({ limit: 500 });
+        await indexer.run({ limit: 500 }).catch((error) => {
+          if (error.code !== '40001') throw error;
+        });
         if (Date.now() > end) throw new Error('Inventory jobs did not drain');
       }
 
@@ -214,10 +220,10 @@ describe(
       await index.ensure();
       await catalogIndex.ensure();
       await admin.connect();
-      await admin.createTopics({
-        waitForLeaders: true,
-        topics: [topic, dlq].map((topic) => ({ topic, numPartitions: 1, replicationFactor: 1 })),
-      });
+      await createTopics(
+        admin,
+        [topic, dlq].map((topic) => ({ topic, numPartitions: 1, replicationFactor: 1 })),
+      );
       await producer.connect();
       await reader.connect();
       await reader.subscribe({ topic: dlq, fromBeginning: true });

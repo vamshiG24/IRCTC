@@ -21,6 +21,7 @@ const { createOutboxPublisher } = require('../services/outbox');
 const { createCatalogConsumer } = require('../consumers/catalog');
 const { createCatalogSync } = require('../services/catalogSync');
 const { createApp } = require('../app');
+const { createTopics } = require('../../shared/test/createTopics');
 const warnings = [];
 
 const logger = {
@@ -139,14 +140,14 @@ describe(
       clock = Date.parse('2030-01-06T12:00:00Z');
       await prisma.$queryRaw`SELECT 1`;
       await admin.connect();
-      await admin.createTopics({
-        waitForLeaders: true,
-        topics: [topic, dlq, output].map((topic) => ({
+      await createTopics(
+        admin,
+        [topic, dlq, output].map((topic) => ({
           topic,
           numPartitions: 1,
           replicationFactor: 1,
         })),
-      });
+      );
       await producer.connect();
       await reader.connect();
       await reader.subscribe({ topics: [dlq, output], fromBeginning: true });

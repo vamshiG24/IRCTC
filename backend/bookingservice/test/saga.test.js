@@ -35,6 +35,7 @@ const { createEventHandler } = require('../services/events');
 const { createConsumer } = require('../consumers/events');
 const { createPublisher } = require('../services/publisher');
 const { sign, verify } = require('../../shared/paymentContract');
+const { createTopics } = require('../../shared/test/createTopics');
 const warnings = [];
 
 const logger = {
@@ -219,14 +220,14 @@ describe('Booking saga and real Inventory holds', { timeout: 180000 }, () => {
 
     clock = Date.parse('2030-01-06T12:00:00Z');
     await admin.connect();
-    await admin.createTopics({
-      waitForLeaders: true,
-      topics: [inputTopic, inventoryTopic, outputTopic, dlq].map((topic) => ({
+    await createTopics(
+      admin,
+      [inputTopic, inventoryTopic, outputTopic, dlq].map((topic) => ({
         topic,
         numPartitions: 1,
         replicationFactor: 1,
       })),
-    });
+    );
     await producer.connect();
     await reader.connect();
     await reader.subscribe({ topics: [outputTopic, dlq], fromBeginning: true });

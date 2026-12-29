@@ -33,6 +33,7 @@ const gatewayContext = require('../../userservice/middleware/gatewayContext');
 const { requireGatewayUser } = require('../../shared/gatewayIdentity');
 const internalRoutes = require('../../userservice/routes/internal.route');
 const errorHandler = require('../../userservice/middleware/errorHandler');
+const { createTopics } = require('../../shared/test/createTopics');
 const logger = { info() {}, warn() {}, error() {} };
 
 describe(
@@ -206,10 +207,7 @@ describe(
       adminCookies = await auth(administrator);
       userCookies = await auth(ordinary);
       await kafkaAdmin.connect();
-      await kafkaAdmin.createTopics({
-        waitForLeaders: true,
-        topics: [{ topic, numPartitions: 1, replicationFactor: 1 }],
-      });
+      await createTopics(kafkaAdmin, [{ topic, numPartitions: 1, replicationFactor: 1 }]);
       await producer.connect();
       await reader.connect();
       await reader.subscribe({ topic, fromBeginning: true });

@@ -1,5 +1,7 @@
 # IRCTC
 
+[![CI](https://github.com/vamshiG24/IRCTC/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vamshiG24/IRCTC/actions/workflows/ci.yml)
+
 Railway reservation project using JavaScript and Node.js for the backend: search trains, choose seats, pay with a test payment, and get a demo ticket.
 
 ![System architecture: one gateway, seven services, one database per service](docs/architecture.svg)
@@ -130,6 +132,22 @@ docker compose ps -a
 docker compose logs -f apigateway userservice notificationservice
 docker compose exec userservice node -e "fetch('http://localhost:3001/health').then(r=>r.text()).then(console.log)"
 docker compose exec notificationservice node -e "fetch('http://localhost:3002/ready').then(r=>r.text()).then(console.log)"
+```
+
+## Tests and CI
+
+[GitHub Actions](.github/workflows/ci.yml) checks every push to `main` and every pull request:
+
+1. **Backend tests** run against real PostgreSQL, Redis, Kafka and Elasticsearch containers.
+2. **Website** formatting check, tests and production build.
+3. **Docker images** are built only after the first two pass.
+
+To run the same backend tests on your computer, install the services' packages first. The databases below are temporary and use their own ports, so your data is not touched:
+
+```powershell
+docker compose -f ci/compose.yaml up -d --wait
+node ci/runBackendTests.js
+docker compose -f ci/compose.yaml down
 ```
 
 ## User service
