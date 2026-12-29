@@ -25,6 +25,8 @@ import { Button, ErrorNotice, Loading, Modal } from '../components/UI';
 
 const terminal = new Set(['CONFIRMED', 'CANCELLED', 'FAILED']);
 let checkoutScript;
+
+// Loads Razorpay's script once, and allows another try if it fails.
 async function loadCheckout() {
   if (window.Razorpay) return;
   checkoutScript ||= new Promise((resolve, reject) => {
@@ -36,26 +38,33 @@ async function loadCheckout() {
       el.remove();
       reject(new Error('Checkout couldn’t load. Please try again.'));
     };
+
     document.head.append(el);
   });
   await checkoutScript;
 }
 
+// One booking: status, payment, ticket and cancellation.
 export default function BookingDetail() {
   const { id } = useParams();
   const { user } = useAuth();
-  const [booking, setBooking] = useState(null),
-    [payment, setPayment] = useState(null),
-    [error, setError] = useState(''),
-    [notice, setNotice] = useState(''),
-    [busy, setBusy] = useState(false),
-    [confirmCancel, setConfirmCancel] = useState(false),
-    [refresh, setRefresh] = useState(0),
-    [now, setNow] = useState(Date.now());
+
+  const [booking, setBooking] = useState(null);
+  const [payment, setPayment] = useState(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [now, setNow] = useState(Date.now());
+
   const paying = useRef(false);
+  // Follows the booking until it reaches a final state.
   useEffect(() => {
     const controller = new AbortController();
     let timer;
+
+    // Loads the booking, and its payment when one is waiting or being refunded.
     async function load() {
       let next;
       let refundPaused = false;
@@ -73,25 +82,33 @@ export default function BookingDetail() {
           } catch (e) {
             if (e.status !== 404 && !controller.signal.aborted) setError(e.message);
           }
-        } else setPayment(null);
+        } else {
+          setPayment(null);
+        }
       } catch (e) {
         if (!controller.signal.aborted) setError(e.message);
         if (e.status === 404 || e.status === 401) return;
       }
-      if (!controller.signal.aborted && !terminal.has(next?.state) && !refundPaused)
+
+      if (!controller.signal.aborted && !terminal.has(next?.state) && !refundPaused) {
         timer = setTimeout(load, 4000);
+      }
     }
+
     load();
     return () => {
       controller.abort();
       clearTimeout(timer);
     };
   }, [id, refresh]);
+  // Updates the payment countdown every second.
   useEffect(() => {
     if (!booking || booking.state !== 'AWAITING_PAYMENT') return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [booking?.state]);
+
+  // Pretends to pay, with success or failure. Used when Razorpay is not set up.
   async function mockPay(outcome) {
     if (paying.current) return;
     paying.current = true;
@@ -114,13 +131,18 @@ export default function BookingDetail() {
       setBusy(false);
     }
   }
+
+  // Opens the Razorpay test checkout.
   async function razorpay() {
     setBusy(true);
     setError('');
     try {
-      if (!payment?.keyId?.startsWith('rzp_test_'))
+      if (!payment?.keyId?.startsWith('rzp_test_')) {
         throw new Error('Test checkout isn’t configured for this payment.');
+      }
+
       await loadCheckout();
+
       const checkout = new window.Razorpay({
         key: payment.keyId,
         order_id: payment.orderId,
@@ -130,6 +152,8 @@ export default function BookingDetail() {
         description: 'Test train booking',
         prefill: { name: `${user.firstName} ${user.lastName}`, email: user.email },
         theme: { color: '#20594c' },
+        // Razorpay calls this after paying. The server checks the signature before anything is
+        // confirmed.
         handler: async (response) => {
           try {
             const result = await api(`/payments/bookings/${id}/verify`, {
@@ -140,6 +164,7 @@ export default function BookingDetail() {
                 razorpay_signature: response.razorpay_signature,
               },
             });
+
             setNotice(
               result.data.verified
                 ? 'Payment verified. Waiting for your booking to be confirmed.'
@@ -154,8 +179,10 @@ export default function BookingDetail() {
             setRefresh((v) => v + 1);
           }
         },
+        // The user closed the payment window without paying.
         modal: { ondismiss: () => setBusy(false) },
       });
+
       checkout.on('payment.failed', () => {
         setError(
           'Test payment was not completed. You can try again while the reservation is active.',
@@ -168,6 +195,8 @@ export default function BookingDetail() {
       setBusy(false);
     }
   }
+
+  // Cancels the booking. The revision stops it from acting on an outdated page.
   async function cancel() {
     setBusy(true);
     setError('');
@@ -176,6 +205,7 @@ export default function BookingDetail() {
         method: 'POST',
         body: { expectedRevision: booking.revision },
       });
+
       setBooking(result.data);
       setConfirmCancel(false);
       setNotice('Cancellation requested. We’ll update your journey as it completes.');
@@ -188,14 +218,18 @@ export default function BookingDetail() {
       setBusy(false);
     }
   }
+
+  // Saves the ticket as a file.
   async function download() {
     setBusy(true);
     setError('');
     try {
       const ticket = await api(`/bookings/${id}/ticket`);
+
       const url = URL.createObjectURL(
         new Blob([JSON.stringify(ticket, null, 2)], { type: 'application/json' }),
       );
+
       const a = document.createElement('a');
       a.href = url;
       a.download = `IRCTC-Demo-${ticket.data.pnr}.json`;
@@ -207,7 +241,8 @@ export default function BookingDetail() {
       setBusy(false);
     }
   }
-  if (!booking)
+
+  if (!booking) {
     return (
       <main className="container page-main">
         <ErrorNotice>{error}</ErrorNotice>
@@ -220,16 +255,21 @@ export default function BookingDetail() {
         )}
       </main>
     );
+  }
+
   const seconds = Math.max(
     0,
     Math.floor((Date.parse(booking.holdExpiresAt || booking.deadlineAt) - now) / 1000),
   );
+
   const remaining = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-  const confirmed = booking.state === 'CONFIRMED',
-    closed = ['CANCELLED', 'FAILED'].includes(booking.state),
-    awaiting = booking.state === 'AWAITING_PAYMENT',
-    refundPaused = booking.state === 'REFUND_PENDING' && payment?.status === 'REFUND_PAUSED',
-    displayState = refundPaused ? 'Refund paused' : labelState(booking.state);
+
+  const confirmed = booking.state === 'CONFIRMED';
+  const closed = ['CANCELLED', 'FAILED'].includes(booking.state);
+  const awaiting = booking.state === 'AWAITING_PAYMENT';
+  const refundPaused = booking.state === 'REFUND_PENDING' && payment?.status === 'REFUND_PAUSED';
+  const displayState = refundPaused ? 'Refund paused' : labelState(booking.state);
+
   return (
     <main className="container page-main booking-detail">
       <Link className="back-link" to="/journeys">
@@ -238,12 +278,8 @@ export default function BookingDetail() {
       </Link>
       <div className="page-title page-title-actions">
         <div>
-          <span className="eyebrow">
-            {confirmed ? 'BOOKING CONFIRMED' : 'BOOKING STATUS'}
-          </span>
-          <h1>
-            {confirmed ? 'Booking Confirmed.' : closed ? 'Booking Cancelled.' : displayState}
-          </h1>
+          <span className="eyebrow">{confirmed ? 'BOOKING CONFIRMED' : 'BOOKING STATUS'}</span>
+          <h1>{confirmed ? 'Booking Confirmed.' : closed ? 'Booking Cancelled.' : displayState}</h1>
           <p>
             {confirmed
               ? 'Your seats are confirmed and your PNR e-ticket is ready.'

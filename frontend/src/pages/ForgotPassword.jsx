@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, Eye, EyeOff, KeyRound, Mail } from
 import { api } from '../lib/api';
 import { Button, ErrorNotice } from '../components/UI';
 
+// Resets a password in two steps: ask for a code, then choose a new password.
 export default function ForgotPassword() {
   const [step, setStep] = useState('email');
   const [email, setEmail] = useState('');
@@ -15,12 +16,14 @@ export default function ForgotPassword() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  // Counts down until another code can be sent.
   useEffect(() => {
     if (!cooldown) return;
     const timer = setTimeout(() => setCooldown((v) => v - 1), 1000);
     return () => clearTimeout(timer);
   }, [cooldown]);
 
+  // Emails a code and starts the 60-second wait before another can be sent.
   async function sendCode() {
     setBusy(true);
     setError('');
@@ -40,6 +43,7 @@ export default function ForgotPassword() {
     }
   }
 
+  // Sends the code first, then the new password.
   async function submit(event) {
     event.preventDefault();
     if (step === 'email') return sendCode();
@@ -47,6 +51,7 @@ export default function ForgotPassword() {
       setError('New password and confirmation do not match.');
       return;
     }
+
     setBusy(true);
     setError('');
     try {

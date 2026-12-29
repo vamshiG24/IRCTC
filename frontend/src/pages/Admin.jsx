@@ -21,8 +21,12 @@ const resources = {
   schedules: 'Schedules',
   fares: 'Fare rules',
 };
+
 const days = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+
+// Fares belong to the booking service; everything else is in the admin catalogue.
 const endpoint = (resource) => (resource === 'fares' ? '/bookings/fares' : `/admin/${resource}`);
+
 const baseFields = {
   stations: [
     ['code', 'Station code'],
@@ -60,6 +64,7 @@ const baseFields = {
   ],
 };
 
+// The form for creating a catalogue item. Its fields depend on the resource.
 function Editor({ resource, onClose, onSaved }) {
   const [form, setForm] = useState({
     version: 1,
@@ -78,20 +83,25 @@ function Editor({ resource, onClose, onSaved }) {
     routeId: '',
     compositionId: '',
   });
-  const [rows, setRows] = useState([]),
-    [catalog, setCatalog] = useState({}),
-    [runningDays, setRunningDays] = useState(days),
-    [error, setError] = useState(''),
-    [busy, setBusy] = useState(false),
-    [fetching, setFetching] = useState(true);
+
+  const [rows, setRows] = useState([]);
+  const [catalog, setCatalog] = useState({});
+  const [runningDays, setRunningDays] = useState(days);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [fetching, setFetching] = useState(true);
+
+  // Loads the choices for the dropdowns, such as the stations for a new route.
   useEffect(() => {
     let active = true;
+
     const needs =
       {
         routes: ['stations'],
         compositions: ['trains', 'coach-types'],
         schedules: ['trains', 'routes', 'compositions'],
       }[resource] || [];
+
     Promise.all(needs.map(async (name) => [name, (await api(`/admin/${name}?limit=100`)).data]))
       .then((entries) => {
         if (active) setCatalog(Object.fromEntries(entries));
@@ -106,12 +116,15 @@ function Editor({ resource, onClose, onSaved }) {
       active = false;
     };
   }, [resource]);
+
+  // Loads the stops of a route and suggests a timetable for them.
   async function chooseRoute(id) {
     setForm((v) => ({ ...v, routeId: id }));
     if (!id) {
       setRows([]);
       return;
     }
+
     try {
       const result = await api(`/admin/routes/${id}`);
       setRows(
@@ -126,12 +139,18 @@ function Editor({ resource, onClose, onSaved }) {
       setError(e.message);
     }
   }
+
+  // Changes one field.
   function update(key, value) {
     setForm((v) => ({ ...v, [key]: value }));
   }
+
+  // Changes one value in one row, such as the arrival time of a stop.
   function rowChange(index, key, value) {
     setRows((list) => list.map((row, i) => (i === index ? { ...row, [key]: value } : row)));
   }
+
+  // Turns the form into the request that the API expects, and sends it.
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
@@ -145,13 +164,15 @@ function Editor({ resource, onClose, onSaved }) {
       );
       if (resource === 'stations') body.timezone = 'Asia/Kolkata';
       if (resource === 'trains') body.trainType = form.trainType;
-      if (resource === 'routes')
+      if (resource === 'routes') {
         body.stops = rows.map((r, i) => ({
           stationId: r.stationId,
           stopSequence: i + 1,
           distanceFromOriginMeters: Math.round(Number(r.distanceKm || 0) * 1000),
         }));
-      if (resource === 'coach-types')
+      }
+
+      if (resource === 'coach-types') {
         Object.assign(body, {
           classCode: form.classCode,
           seats: rows.map((r) => ({
@@ -160,7 +181,9 @@ function Editor({ resource, onClose, onSaved }) {
             isBookable: r.isBookable !== false,
           })),
         });
-      if (resource === 'compositions')
+      }
+
+      if (resource === 'compositions') {
         Object.assign(body, {
           trainId: form.trainId,
           coaches: rows.map((r, i) => ({
@@ -169,7 +192,9 @@ function Editor({ resource, onClose, onSaved }) {
             position: i + 1,
           })),
         });
-      if (resource === 'schedules')
+      }
+
+      if (resource === 'schedules') {
         Object.assign(body, {
           trainId: form.trainId,
           routeId: form.routeId,
@@ -184,13 +209,17 @@ function Editor({ resource, onClose, onSaved }) {
               r.departureOffsetMinutes === '' ? null : Number(r.departureOffsetMinutes),
           })),
         });
-      if (resource === 'fares')
+      }
+
+      if (resource === 'fares') {
         Object.assign(body, {
           classCode: form.classCode,
           effectiveFrom: form.effectiveFrom
             ? new Date(form.effectiveFrom).toISOString()
             : new Date().toISOString(),
         });
+      }
+
       await api(endpoint(resource), { method: 'POST', body });
       onSaved();
     } catch (e) {
@@ -201,6 +230,8 @@ function Editor({ resource, onClose, onSaved }) {
       setBusy(false);
     }
   }
+
+  // Draws a dropdown of existing items.
   function select(name, label, list, value, onChange) {
     return (
       <label>
@@ -218,6 +249,7 @@ function Editor({ resource, onClose, onSaved }) {
       </label>
     );
   }
+
   return (
     <Modal
       title={`Add ${resources[resource].toLowerCase()}`}
@@ -459,16 +491,19 @@ function Editor({ resource, onClose, onSaved }) {
   );
 }
 
+// The admin page: lists catalogue items and publishes or archives them.
 export default function Admin() {
-  const [resource, setResource] = useState('stations'),
-    [response, setResponse] = useState(null),
-    [error, setError] = useState(''),
-    [notice, setNotice] = useState(''),
-    [refresh, setRefresh] = useState(0),
-    [page, setPage] = useState(1),
-    [editor, setEditor] = useState(false),
-    [action, setAction] = useState(null),
-    [busy, setBusy] = useState(false);
+  const [resource, setResource] = useState('stations');
+  const [response, setResponse] = useState(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [page, setPage] = useState(1);
+  const [editor, setEditor] = useState(false);
+  const [action, setAction] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  // Loads the current list. Changing the tab or page cancels the previous request.
   useEffect(() => {
     const controller = new AbortController();
     setResponse(null);
@@ -484,6 +519,8 @@ export default function Admin() {
       });
     return () => controller.abort();
   }, [resource, page, refresh]);
+
+  // Publishes or archives the chosen item. The revision stops it from acting on an outdated page.
   async function perform() {
     setBusy(true);
     setError('');
@@ -504,6 +541,7 @@ export default function Admin() {
       setBusy(false);
     }
   }
+
   return (
     <main className="container page-main">
       <div className="page-title page-title-actions">
@@ -710,6 +748,8 @@ export default function Admin() {
     </main>
   );
 }
+
+// The icon beside the page title.
 function ShieldIcon() {
   return <Layers size={15} />;
 }

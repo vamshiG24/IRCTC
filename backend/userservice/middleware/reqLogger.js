@@ -1,5 +1,6 @@
 const logger = require('../config/logger');
 
+// Logs each finished request with its status and duration.
 function reqLogger(req, res, next) {
   const startedAt = process.hrtime.bigint();
 

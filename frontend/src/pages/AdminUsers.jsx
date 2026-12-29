@@ -1,18 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
-  RefreshCw,
-  Search,
-  Trash2,
-} from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { api, query } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { Button, EmptyState, ErrorNotice, Loading, Modal } from '../components/UI';
 import { dateLabel } from '../lib/format';
 
+// Lets admins search for users and delete them.
 export default function AdminUsers() {
   const { user: currentUser } = useAuth();
   const [search, setSearch] = useState('');
@@ -24,6 +18,7 @@ export default function AdminUsers() {
   const [target, setTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
+  // Loads one page of users.
   const load = useCallback(async () => {
     setError('');
     try {
@@ -34,10 +29,12 @@ export default function AdminUsers() {
     }
   }, [page, appliedSearch, role]);
 
+  // Loads the list again when the page, search or role changes.
   useEffect(() => {
     load();
   }, [load]);
 
+  // Deletes the chosen user and reloads the list.
   async function deleteUser() {
     if (!target) return;
     setDeleting(true);

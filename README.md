@@ -1,6 +1,10 @@
 # IRCTC
 
-Railway reservation project using JavaScript and Node.js for the backend.
+Railway reservation project using JavaScript and Node.js for the backend: search trains, choose seats, pay with a test payment, and get a demo ticket.
+
+![System architecture: one gateway, seven services, one database per service](docs/architecture.svg)
+
+- [Architecture](docs/ARCHITECTURE.md): what each service does, the booking flow, and why it is built this way.
 
 Optional [multicore Gateway and Search HTTP workers](CLUSTERING.md) use Node.js cluster with a single Search background runtime. The default remains single-process for benchmark comparisons.
 
@@ -35,7 +39,7 @@ docker compose up -d
 docker compose ps
 ```
 
-The [notification database guide](backend/notificationservice/README.md) covers processed-event storage, first-run migration, and inspecting delivery status in pgAdmin. The root `.env` supplies Docker Compose settings. Each Node.js service has its own `.env`; all real environment files are ignored by Git. The bind address and host ports are configurable; the template binds to the local computer only. Compose now starts all five Node.js services, performs migrations, and initializes Kafka topics. The optional host-run mode is described below.
+The [notification database guide](backend/notificationservice/README.md) covers processed-event storage, first-run migration, and inspecting delivery status in pgAdmin. The root `.env` supplies Docker Compose settings. Each Node.js service has its own `.env`; all real environment files are ignored by Git. The bind address and host ports are configurable; the template binds to the local computer only. Compose starts the gateway and all seven Node.js services, performs migrations, and initializes Kafka topics. The optional host-run mode is described below.
 
 Keep the Compose project name `irctc` stable. Compose uses it to identify this project's containers and named volumes. Renaming it creates a separate stack and data volumes; an older running stack can then occupy the same published ports. Run `docker compose` commands from this project root to manage the existing stack.
 
@@ -46,6 +50,8 @@ Keep the Compose project name `irctc` stable. Compose uses it to identify this p
 | Admin service | Internal: `adminservice:3003` | Dedicated `irctc_admin` database |
 | Search service | Internal: `searchservice:3004` | Dedicated `irctc_search` database |
 | Inventory service | Internal: `inventoryservice:3005` | Dedicated `irctc_inventory` database |
+| Booking service | Internal: `bookingservice:3006` | Dedicated `irctc_booking` database |
+| Payment service | Internal: `paymentservice:3007` | Dedicated `irctc_payments` database |
 | Elasticsearch | Internal: `elasticsearch:9200` | `elasticsearch_data` |
 | Kibana | <http://localhost:5601> | Saved objects in Elasticsearch |
 | RedisInsight (bundled in Redis Stack) | <http://localhost:8001> | Runs in the Redis container |
@@ -82,13 +88,14 @@ Volume locations and container settings follow the official [PostgreSQL image](h
 
 ## Docker network boundaries
 
-The default `compose.yaml` runs the application and infrastructure together. It publishes gateway port `3000` and local GUI ports `8001`, `8081`, `8082`, and `5601`. Userservice `3001`, notificationservice `3002`, adminservice `3003`, searchservice `3004`, Elasticsearch `9200`, PostgreSQL `5432`, Redis `6379`, and Kafka `9092` are not published to the host. `EXPOSE` in a Dockerfile documents an internal port; it does not publish it.
+The default `compose.yaml` runs the application and infrastructure together. It publishes gateway port `3000` and local GUI ports `8001`, `8081`, `8082`, and `5601`. With `--profile web` it also publishes the website on port `5173`. Userservice `3001`, notificationservice `3002`, adminservice `3003`, searchservice `3004`, inventoryservice `3005`, bookingservice `3006`, paymentservice `3007`, Elasticsearch `9200`, PostgreSQL `5432`, Redis `6379`, and Kafka `9092` are not published to the host. `EXPOSE` in a Dockerfile documents an internal port; it does not publish it.
 
 | Network | Members | Purpose |
 | --- | --- | --- |
-| `application` | Gateway, userservice, adminservice, searchservice, notificationservice | App communication and outbound access for Google/Gmail |
+| `application` | Gateway and all seven services | App communication and outbound access for Google, Gmail and Razorpay |
 | `data` (`internal: true`) | App services, PostgreSQL, Redis, Kafka, migration/init jobs, admin tools | Private datastore and broker traffic |
-| `tools` | Redis Stack, pgAdmin, Kafka UI | Locally published management interfaces |
+| `tools` | Redis Stack, pgAdmin, Kafka UI, Kibana | Locally published management interfaces |
+| `web` | Frontend (Nginx), gateway | Website traffic to the gateway, from one fixed address the gateway trusts |
 
 The gateway routes to `http://userservice:3001`; gateway and userservice connect to `redis:6379`, and the user/notification services use `kafka:19092`. PostgreSQL is `postgres:5432`. Service DNS names replace fixed container IPs. The user service accepts forwarding headers only with the shared gateway key, and Compose forces `REQUIRE_GATEWAY=true`. Its trusted-proxy range is `uniquelocal` for Docker private addresses; unsigned requests have forwarding headers removed and are rejected except for `/health`. Access JWT and active-session validation run once in the gateway. It replaces client identity headers with verified user/session IDs. Userservice authenticates the gateway key and reads that identity through `backend/shared/gatewayIdentity.js`; it does not reverify access JWTs or look up the session on protected requests. Userservice still issues tokens, verifies/rotates refresh tokens, and revokes sessions. Protected routes require trusted gateway identity even when direct public requests are enabled for host development.
 
@@ -96,7 +103,7 @@ Application containers retain outbound access for Google signing keys and Gmail 
 
 Each app has a Dockerfile using the service's own package lock. Linux dependencies are installed inside the image, and shared source is copied into the build. The root `.dockerignore` excludes `.env` files, host `node_modules`, Git metadata, tests, and local tooling folders. Runtime secrets enter through `env_file`, not image layers. Containers run as the `node` user. The notification migration job creates its dedicated database/role, applies SQL migrations, and imports existing Redis markers once. Bootstrap admin credentials are provided only to that one-shot job. A separate userservice image target includes Prisma CLI for the one-shot migration job; the runtime target prunes development dependencies.
 
-`userservice-migrate` runs `prisma migrate deploy` after PostgreSQL is healthy. Userservice waits for that job, Redis, and Kafka topic initialization. The gateway waits for userservice, and all five Node.js containers have health checks. Existing named volumes and account data are retained when containers are recreated.
+`userservice-migrate` runs `prisma migrate deploy` after PostgreSQL is healthy. Userservice waits for that job, Redis, and Kafka topic initialization. The gateway waits for Redis and the six services it forwards to, and all eight Node.js containers (the gateway and seven services) have health checks. Existing named volumes and account data are retained when containers are recreated.
 
 The helper `backend/shared/serviceUrls.js` lets Compose replace only Redis/PostgreSQL host and internal port using `REDIS_HOST` / `REDIS_INTERNAL_PORT` and `DATABASE_HOST` / `DATABASE_INTERNAL_PORT`. URL credentials, paths, and query parameters are preserved, so the same ignored `.env` files continue to support host-run development.
 

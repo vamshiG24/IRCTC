@@ -28,23 +28,28 @@ const AdminLogin = lazy(() => import('./pages/AdminLogin'));
 const AdminUsers = lazy(() => import('./pages/AdminUsers'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 
+// Protects a page. Visitors are sent to sign in and return to the same page afterwards.
 function RequireUser({ children, admin = false }) {
   const { user, loading } = useAuth();
   const location = useLocation();
-  if (loading)
+  if (loading) {
     return (
       <main className="container page-main">
         <Loading>Checking your account session…</Loading>
       </main>
     );
-  if (!user)
+  }
+
+  if (!user) {
     return (
       <Navigate
         to={`${admin ? '/admin/login' : '/login'}?next=${encodeURIComponent(location.pathname + location.search)}`}
         replace
       />
     );
-  if (admin && user.role !== 'ADMIN')
+  }
+
+  if (admin && user.role !== 'ADMIN') {
     return (
       <main className="container page-main">
         <EmptyState
@@ -59,15 +64,20 @@ function RequireUser({ children, admin = false }) {
         </EmptyState>
       </main>
     );
+  }
+
   return children;
 }
 
+// Shows the current Indian time, updated every second.
 function LiveClock() {
   const [now, setNow] = useState(() => new Date());
+  // Updates the clock every second.
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+
   const date = new Intl.DateTimeFormat('en-IN', {
     day: '2-digit',
     month: 'short',
@@ -83,6 +93,7 @@ function LiveClock() {
     hour12: false,
     timeZone: 'Asia/Kolkata',
   }).format(now);
+
   return (
     <span className="utility-clock" aria-label="Current Indian Standard Time">
       <Clock size={12} />
@@ -91,13 +102,17 @@ function LiveClock() {
   );
 }
 
+// The top bar with the menu, which collapses on small screens.
 function Header() {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const location = useLocation();
+  // Closes the mobile menu after moving to another page.
   useEffect(() => setOpen(false), [location.pathname, location.search]);
+  // Watches scrolling, and stops when the header is removed.
   useEffect(() => {
+    // Adds a shadow once the page has been scrolled.
     const onScroll = () => setScrolled(window.scrollY > 10);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
@@ -205,6 +220,7 @@ function Header() {
   );
 }
 
+// The links and notes at the bottom of every page.
 function Footer() {
   return (
     <footer className="site-footer">
@@ -248,7 +264,10 @@ function Footer() {
             <TrainFront size={22} />
           </span>
           <h3>Ready to travel?</h3>
-          <p>Search published schedules, select your preferred berth, and download your demo e-ticket.</p>
+          <p>
+            Search published schedules, select your preferred berth, and download your demo
+            e-ticket.
+          </p>
           <Link to="/trains" className="button button-saffron">
             Search Trains <ArrowRight size={15} />
           </Link>
@@ -256,15 +275,19 @@ function Footer() {
       </div>
       <div className="container footer-bottom">
         <span>© {new Date().getFullYear()} IRCTC Demo. Independent learning project.</span>
-        <span>Demo tickets &amp; test payments only — not affiliated with IRCTC or Indian Railways.</span>
+        <span>
+          Demo tickets &amp; test payments only — not affiliated with IRCTC or Indian Railways.
+        </span>
         <span>Indian Rail e-Ticketing Simulation</span>
       </div>
     </footer>
   );
 }
 
+// Scrolls to the right place after navigation, which React Router does not do by itself.
 function ScrollManager() {
   const location = useLocation();
+  // Scrolls to the section named in the link, or to the top of a new page.
   useEffect(() => {
     if (location.hash) {
       const timer = setTimeout(
@@ -276,18 +299,23 @@ function ScrollManager() {
           }),
         180,
       );
+
       return () => clearTimeout(timer);
     }
+
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [location.pathname, location.hash]);
   return null;
 }
 
+// Shows a friendly message if a page crashes, instead of a blank screen.
 class AppBoundary extends Component {
   state = { failed: false };
+  // React calls this after a crash.
   static getDerivedStateFromError() {
     return { failed: true };
   }
+  // Shows the message after a crash, otherwise the page.
   render() {
     return this.state.failed ? (
       <main className="container page-main">
@@ -304,6 +332,7 @@ class AppBoundary extends Component {
   }
 }
 
+// The root of the app: login state, layout and routes. Pages load only when they are opened.
 export default function App() {
   return (
     <AuthProvider>

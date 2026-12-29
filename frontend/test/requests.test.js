@@ -3,8 +3,9 @@ import { after, beforeEach, test } from 'node:test';
 import { api, ApiError } from '../src/lib/api.js';
 import { bookingRequestKey, safeReturnPath } from '../src/lib/format.js';
 
-const originalFetch = globalThis.fetch,
-  originalWindow = globalThis.window;
+const originalFetch = globalThis.fetch;
+const originalWindow = globalThis.window;
+
 beforeEach(() => {
   globalThis.window = new EventTarget();
 });
@@ -12,6 +13,7 @@ after(() => {
   globalThis.fetch = originalFetch;
   globalThis.window = originalWindow;
 });
+
 const json = (value, status = 200, headers = {}) =>
   new Response(JSON.stringify(value), {
     status,
@@ -19,8 +21,8 @@ const json = (value, status = 200, headers = {}) =>
   });
 
 test('concurrent expired access requests share one refresh and keep cookie authentication', async () => {
-  let refreshed = false,
-    refreshes = 0;
+  let refreshed = false;
+  let refreshes = 0;
   const requests = [];
   globalThis.fetch = async (url, options) => {
     requests.push({ url, options });
@@ -30,8 +32,10 @@ test('concurrent expired access requests share one refresh and keep cookie authe
       refreshed = true;
       return json({ message: 'refreshed' });
     }
+
     return refreshed ? json({ data: { ok: true } }) : json({ error: { message: 'expired' } }, 401);
   };
+
   const [a, b] = await Promise.all([api('/bookings/a'), api('/bookings/b')]);
   assert.equal(a.data.ok, true);
   assert.equal(b.data.ok, true);
@@ -46,9 +50,11 @@ test('a booking retry after refresh retains the exact body and idempotency key',
       refreshed = true;
       return json({});
     }
+
     writes.push(options);
     return refreshed ? json({ data: { id: 'same-booking' } }) : json({}, 401);
   };
+
   const body = { runId: 'run', passengers: [{ name: 'Demo Traveller' }] };
   await api('/bookings', { method: 'POST', body, headers: { 'Idempotency-Key': 'stable-id' } });
   assert.equal(writes.length, 2);
@@ -61,6 +67,7 @@ test('an ambiguous network failure never automatically repeats a write', async (
     calls++;
     throw new TypeError('network down');
   };
+
   await assert.rejects(
     api('/bookings', { method: 'POST', body: {} }),
     (e) => e instanceof ApiError && e.status === 0,
@@ -80,6 +87,7 @@ test('an invalid password does not trigger a token refresh', async () => {
     urls.push(url);
     return json({ error: { message: 'Invalid email or password' } }, 401);
   };
+
   await assert.rejects(
     api('/auth/login', { method: 'POST', body: {}, refresh: false }),
     /Invalid email or password/,
@@ -108,10 +116,12 @@ test('OTP rate limits retain retry time and the user-facing server message', asy
 });
 test('ambiguous booking requests keep the key across reloads while different owners/details remain separate', () => {
   const values = new Map();
+
   const storage = {
     getItem: (key) => values.get(key),
     setItem: (key, value) => values.set(key, value),
   };
+
   assert.equal(
     bookingRequestKey(storage, 'owner-one-request', () => 'first-key'),
     'first-key',
@@ -138,8 +148,10 @@ test('sign-in return paths cannot redirect to another origin or an auth loop', (
     '/admin/signup?next=/admin',
     '/\n/example.com',
     null,
-  ])
+  ]) {
     assert.equal(safeReturnPath(value), '/journeys');
+  }
+
   assert.equal(safeReturnPath('/book?classCode=SL'), '/book?classCode=SL');
   assert.equal(safeReturnPath('/admin'), '/admin');
 });

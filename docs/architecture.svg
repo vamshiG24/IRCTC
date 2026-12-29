@@ -1,0 +1,194 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 1342" width="1560" height="1342" font-family="Segoe UI, Arial, sans-serif" role="img" aria-labelledby="t d"><title id="t">IRCTC system architecture</title><desc id="d">Browser to API gateway to six services, each with its own PostgreSQL database, plus a notification service. Services use HTTP for immediate answers and Kafka for events.</desc><defs><marker id="ak" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#14213d"/></marker><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#b91c1c"/></marker><marker id="am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#51607a"/></marker><marker id="ap" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6d28d9"/></marker><marker id="ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker></defs><rect x="0" y="0" width="1560" height="1342" rx="0" fill="#f7f9fc" stroke="none" stroke-width="0" />
+<text x="30" y="44" font-size="26" fill="#14213d" font-weight="700" text-anchor="start">IRCTC system architecture</text>
+<text x="30" y="68" font-size="15" fill="#51607a" font-weight="400" text-anchor="start">One entry point, seven services, one database per service. Direct calls when a reply is needed now, Kafka when the work can wait.</text>
+<text x="30" y="122" font-size="16" fill="#14213d" font-weight="700" text-anchor="start">1. Browser</text>
+<text x="30" y="142" font-size="13" fill="#51607a" font-weight="400" text-anchor="start">React app</text>
+<rect x="541.0" y="94" width="500" height="56" rx="12" fill="#fff" stroke="#c9d3e3" stroke-width="1.5" />
+<text x="791.0" y="118" font-size="17" fill="#14213d" font-weight="700" text-anchor="middle">React website</text>
+<text x="791.0" y="138" font-size="13" fill="#51607a" font-weight="400" text-anchor="middle">Login cookies cannot be read by JavaScript</text>
+<line x1="791.0" y1="150" x2="791.0" y2="186" stroke="#14213d" stroke-width="2"  marker-end="url(#ak)"/>
+<text x="803.0" y="173" font-size="13" fill="#51607a" font-weight="400" text-anchor="start">HTTP (JSON)</text>
+<text x="30" y="222" font-size="16" fill="#14213d" font-weight="700" text-anchor="start">2. API gateway</text>
+<text x="30" y="242" font-size="13" fill="#51607a" font-weight="400" text-anchor="start">The only public backend</text>
+<rect x="250" y="190" width="1082" height="82" rx="12" fill="#14213d" stroke="#14213d" stroke-width="1.5" />
+<text x="791.0" y="220" font-size="19" fill="#fff" font-weight="700" text-anchor="middle">API gateway  :3000</text>
+<text x="791.0" y="247" font-size="13.5" fill="#dbe4f5" font-weight="400" text-anchor="middle">Rate limit   •   Block other websites (CSRF)   •   Check token and session   •   Check admin role   •   Circuit breaker per service</text>
+<rect x="1358.0" y="190" width="156" height="82" rx="12" fill="#fff" stroke="#b91c1c" stroke-width="1.5" />
+<text x="1436.0" y="218" font-size="17" fill="#b91c1c" font-weight="700" text-anchor="middle">Redis</text>
+<text x="1436.0" y="238" font-size="13" fill="#51607a" font-weight="400" text-anchor="middle">Sessions, codes</text>
+<text x="1436.0" y="255" font-size="13" fill="#51607a" font-weight="400" text-anchor="middle">and rate limits</text>
+<line x1="1332" y1="231" x2="1354.0" y2="231" stroke="#b91c1c" stroke-width="2"  marker-end="url(#ar)"/>
+<text x="30" y="340" font-size="16" fill="#14213d" font-weight="700" text-anchor="start">3. Services</text>
+<text x="30" y="360" font-size="13" fill="#51607a" font-weight="400" text-anchor="start">Each owns its data;</text>
+<text x="30" y="378" font-size="13" fill="#51607a" font-weight="400" text-anchor="start">no shared tables</text>
+<rect x="30" y="430" width="16" height="16" rx="4" fill="#e8f7f0" stroke="#047857" stroke-width="1" />
+<text x="54" y="443" font-size="12.5" fill="#047857" font-weight="600" text-anchor="start">PostgreSQL database</text>
+<text x="54" y="459" font-size="12.5" fill="#047857" font-weight="600" text-anchor="start">or search index</text>
+<rect x="250.0" y="312" width="172" height="190" rx="12" fill="#fff" stroke="#1d4ed8" stroke-width="2" />
+<text x="336.0" y="340" font-size="18" fill="#1d4ed8" font-weight="700" text-anchor="middle">User</text>
+<text x="336.0" y="358" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">:3001</text>
+<text x="336.0" y="382" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Signup, login, Google</text>
+<text x="336.0" y="400" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Profiles and sessions</text>
+<text x="336.0" y="418" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Also uses Redis</text>
+<rect x="258.0" y="436" width="156" height="24" rx="7" fill="#e8f7f0" stroke="#047857" stroke-width="1" />
+<text x="336.0" y="452.5" font-size="12.5" fill="#047857" font-weight="600" text-anchor="middle">irctc_users</text>
+<line x1="336.0" y1="272" x2="336.0" y2="308" stroke="#14213d" stroke-width="2"  marker-end="url(#ak)"/>
+<rect x="432.0" y="312" width="172" height="190" rx="12" fill="#fff" stroke="#1d4ed8" stroke-width="2" />
+<text x="518.0" y="340" font-size="18" fill="#1d4ed8" font-weight="700" text-anchor="middle">Admin</text>
+<text x="518.0" y="358" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">:3003</text>
+<text x="518.0" y="382" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Stations, trains, routes</text>
+<text x="518.0" y="400" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Coaches and timetables</text>
+<text x="518.0" y="418" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Publish and archive</text>
+<rect x="440.0" y="436" width="156" height="24" rx="7" fill="#e8f7f0" stroke="#047857" stroke-width="1" />
+<text x="518.0" y="452.5" font-size="12.5" fill="#047857" font-weight="600" text-anchor="middle">irctc_admin</text>
+<line x1="518.0" y1="272" x2="518.0" y2="308" stroke="#14213d" stroke-width="2"  marker-end="url(#ak)"/>
+<rect x="614.0" y="312" width="172" height="190" rx="12" fill="#fff" stroke="#1d4ed8" stroke-width="2" />
+<text x="700.0" y="340" font-size="18" fill="#1d4ed8" font-weight="700" text-anchor="middle">Search</text>
+<text x="700.0" y="358" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">:3004</text>
+<text x="700.0" y="382" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Station suggestions</text>
+<text x="700.0" y="400" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Trains between places</text>
+<text x="700.0" y="418" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Cached seat counts</text>
+<rect x="622.0" y="436" width="156" height="24" rx="7" fill="#e8f7f0" stroke="#047857" stroke-width="1" />
+<text x="700.0" y="452.5" font-size="12.5" fill="#047857" font-weight="600" text-anchor="middle">irctc_search</text>
+<rect x="622.0" y="466" width="156" height="24" rx="7" fill="#e8f7f0" stroke="#047857" stroke-width="1" />
+<text x="700.0" y="482.5" font-size="12.5" fill="#047857" font-weight="600" text-anchor="middle">Elasticsearch</text>
+<line x1="700.0" y1="272" x2="700.0" y2="308" stroke="#14213d" stroke-width="2"  marker-end="url(#ak)"/>
+<rect x="796.0" y="312" width="172" height="190" rx="12" fill="#fff" stroke="#1d4ed8" stroke-width="3" />
+<text x="882.0" y="340" font-size="18" fill="#1d4ed8" font-weight="700" text-anchor="middle">Inventory</text>
+<text x="882.0" y="358" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">:3005</text>
+<text x="882.0" y="382" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Every seat, every date</text>
+<text x="882.0" y="400" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Hold, confirm, release</text>
+<text x="882.0" y="418" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Prevents double booking</text>
+<rect x="804.0" y="436" width="156" height="24" rx="7" fill="#e8f7f0" stroke="#047857" stroke-width="1" />
+<text x="882.0" y="452.5" font-size="12.5" fill="#047857" font-weight="600" text-anchor="middle">irctc_inventory</text>
+<line x1="882.0" y1="272" x2="882.0" y2="308" stroke="#14213d" stroke-width="2"  marker-end="url(#ak)"/>
+<rect x="978.0" y="312" width="172" height="190" rx="12" fill="#fff" stroke="#1d4ed8" stroke-width="3" />
+<text x="1064.0" y="340" font-size="18" fill="#1d4ed8" font-weight="700" text-anchor="middle">Booking</text>
+<text x="1064.0" y="358" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">:3006</text>
+<text x="1064.0" y="382" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Runs the booking saga</text>
+<text x="1064.0" y="400" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Fares and tickets</text>
+<text x="1064.0" y="418" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Cancellations</text>
+<rect x="986.0" y="436" width="156" height="24" rx="7" fill="#e8f7f0" stroke="#047857" stroke-width="1" />
+<text x="1064.0" y="452.5" font-size="12.5" fill="#047857" font-weight="600" text-anchor="middle">irctc_booking</text>
+<line x1="1064.0" y1="272" x2="1064.0" y2="308" stroke="#14213d" stroke-width="2"  marker-end="url(#ak)"/>
+<rect x="1160.0" y="312" width="172" height="190" rx="12" fill="#fff" stroke="#1d4ed8" stroke-width="2" />
+<text x="1246.0" y="340" font-size="18" fill="#1d4ed8" font-weight="700" text-anchor="middle">Payment</text>
+<text x="1246.0" y="358" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">:3007</text>
+<text x="1246.0" y="382" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Orders and payments</text>
+<text x="1246.0" y="400" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Refunds</text>
+<text x="1246.0" y="418" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Mock or Razorpay test</text>
+<rect x="1168.0" y="436" width="156" height="24" rx="7" fill="#e8f7f0" stroke="#047857" stroke-width="1" />
+<text x="1246.0" y="452.5" font-size="12.5" fill="#047857" font-weight="600" text-anchor="middle">irctc_payments</text>
+<line x1="1246.0" y1="272" x2="1246.0" y2="308" stroke="#14213d" stroke-width="2"  marker-end="url(#ak)"/>
+<rect x="1342.0" y="312" width="172" height="190" rx="12" fill="#fff" stroke="#1d4ed8" stroke-width="2" />
+<text x="1428.0" y="340" font-size="18" fill="#1d4ed8" font-weight="700" text-anchor="middle">Notification</text>
+<text x="1428.0" y="358" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">:3002</text>
+<text x="1428.0" y="382" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Sends emails</text>
+<text x="1428.0" y="400" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Skips repeated events</text>
+<text x="1428.0" y="418" font-size="13" fill="#14213d" font-weight="400" text-anchor="middle">Not public</text>
+<rect x="1350.0" y="436" width="156" height="24" rx="7" fill="#e8f7f0" stroke="#047857" stroke-width="1" />
+<text x="1428.0" y="452.5" font-size="12.5" fill="#047857" font-weight="600" text-anchor="middle">irctc_notifications</text>
+<text x="1428.0" y="298" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">Kafka only</text>
+<text x="30" y="554" font-size="16" fill="#14213d" font-weight="700" text-anchor="start">4. Outside</text>
+<text x="30" y="574" font-size="13" fill="#51607a" font-weight="400" text-anchor="start">Other companies</text>
+<line x1="336.0" y1="502" x2="336.0" y2="540" stroke="#51607a" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#am)"/>
+<rect x="250.0" y="544" width="172" height="46" rx="10" fill="#fff" stroke="#51607a" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="336.0" y="564" font-size="14" fill="#14213d" font-weight="600" text-anchor="middle">Google sign-in</text>
+<text x="336.0" y="581" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">checks identity</text>
+<line x1="1246.0" y1="502" x2="1246.0" y2="540" stroke="#51607a" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#am)"/>
+<rect x="1160.0" y="544" width="172" height="46" rx="10" fill="#fff" stroke="#51607a" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="1246.0" y="564" font-size="14" fill="#14213d" font-weight="600" text-anchor="middle">Razorpay (test)</text>
+<text x="1246.0" y="581" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">takes payment</text>
+<line x1="1428.0" y1="502" x2="1428.0" y2="540" stroke="#51607a" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#am)"/>
+<rect x="1342.0" y="544" width="172" height="46" rx="10" fill="#fff" stroke="#51607a" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="1428.0" y="564" font-size="14" fill="#14213d" font-weight="600" text-anchor="middle">Gmail SMTP</text>
+<text x="1428.0" y="581" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">delivers email</text>
+<rect x="20" y="622" width="1520" height="326" rx="14" fill="#fff" stroke="none" stroke-width="0" />
+<path d="M20 672V636a14 14 0 0 1 14 -14H1526a14 14 0 0 1 14 14V672z" fill="#f2ecff"/>
+<rect x="20" y="622" width="1520" height="326" rx="14" fill="none" stroke="#6d28d9" stroke-width="1.5" />
+<text x="36" y="645" font-size="16" fill="#6d28d9" font-weight="700" text-anchor="start">Direct calls (HTTP)</text>
+<text x="36" y="663" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="start">The sender waits for a reply</text>
+<text x="336.0" y="653" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">User</text>
+<line x1="336.0" y1="672" x2="336.0" y2="936" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="518.0" y="653" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Admin</text>
+<line x1="518.0" y1="672" x2="518.0" y2="936" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="700.0" y="653" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Search</text>
+<line x1="700.0" y1="672" x2="700.0" y2="936" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="882.0" y="653" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Inventory</text>
+<line x1="882.0" y1="672" x2="882.0" y2="936" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="1064.0" y="653" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Booking</text>
+<line x1="1064.0" y1="672" x2="1064.0" y2="936" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="1246.0" y="653" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Payment</text>
+<line x1="1246.0" y1="672" x2="1246.0" y2="936" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="1428.0" y="653" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Notification</text>
+<line x1="1428.0" y1="672" x2="1428.0" y2="936" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="36" y="698" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Hold, confirm, release</text>
+<text x="36" y="714" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">seats, with a secret key</text>
+<line x1="1064.0" y1="700" x2="891.0" y2="700" stroke="#6d28d9" stroke-width="2.5"  marker-end="url(#ap)"/>
+<circle cx="1064.0" cy="700" r="6.5" fill="#6d28d9"/>
+<text x="36" y="740" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Get email address</text>
+<text x="36" y="756" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">just before sending</text>
+<line x1="1064.0" y1="742" x2="345.0" y2="742" stroke="#6d28d9" stroke-width="2.5"  marker-end="url(#ap)"/>
+<circle cx="1064.0" cy="742" r="6.5" fill="#6d28d9"/>
+<text x="36" y="782" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Cancel all bookings</text>
+<text x="36" y="798" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">when an account is deleted</text>
+<line x1="336.0" y1="784" x2="1055.0" y2="784" stroke="#6d28d9" stroke-width="2.5"  marker-end="url(#ap)"/>
+<circle cx="336.0" cy="784" r="6.5" fill="#6d28d9"/>
+<text x="36" y="824" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Copy catalogue</text>
+<text x="36" y="840" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">at start, then every 5 min</text>
+<line x1="700.0" y1="826" x2="527.0" y2="826" stroke="#6d28d9" stroke-width="2.5"  marker-end="url(#ap)"/>
+<circle cx="700.0" cy="826" r="6.5" fill="#6d28d9"/>
+<text x="36" y="866" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Copy catalogue</text>
+<text x="36" y="882" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">at start, then every 5 min</text>
+<line x1="882.0" y1="868" x2="527.0" y2="868" stroke="#6d28d9" stroke-width="2.5"  marker-end="url(#ap)"/>
+<circle cx="882.0" cy="868" r="6.5" fill="#6d28d9"/>
+<text x="36" y="908" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Copy seat counts</text>
+<text x="36" y="924" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">at start, then every 5 min</text>
+<line x1="700.0" y1="910" x2="873.0" y2="910" stroke="#6d28d9" stroke-width="2.5"  marker-end="url(#ap)"/>
+<circle cx="700.0" cy="910" r="6.5" fill="#6d28d9"/>
+<rect x="20" y="970" width="1520" height="326" rx="14" fill="#fff" stroke="none" stroke-width="0" />
+<path d="M20 1020V984a14 14 0 0 1 14 -14H1526a14 14 0 0 1 14 14V1020z" fill="#fff1e7"/>
+<rect x="20" y="970" width="1520" height="326" rx="14" fill="none" stroke="#c2410c" stroke-width="1.5" />
+<text x="36" y="993" font-size="16" fill="#c2410c" font-weight="700" text-anchor="start">Events (Kafka)</text>
+<text x="36" y="1011" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="start">Can wait, must not be lost</text>
+<text x="336.0" y="1001" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">User</text>
+<line x1="336.0" y1="1020" x2="336.0" y2="1284" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="518.0" y="1001" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Admin</text>
+<line x1="518.0" y1="1020" x2="518.0" y2="1284" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="700.0" y="1001" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Search</text>
+<line x1="700.0" y1="1020" x2="700.0" y2="1284" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="882.0" y="1001" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Inventory</text>
+<line x1="882.0" y1="1020" x2="882.0" y2="1284" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="1064.0" y="1001" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Booking</text>
+<line x1="1064.0" y1="1020" x2="1064.0" y2="1284" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="1246.0" y="1001" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Payment</text>
+<line x1="1246.0" y1="1020" x2="1246.0" y2="1284" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="1428.0" y="1001" font-size="14" fill="#14213d" font-weight="700" text-anchor="middle">Notification</text>
+<line x1="1428.0" y1="1020" x2="1428.0" y2="1284" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<text x="36" y="1046" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Catalogue changed</text>
+<text x="36" y="1062" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">irctc.catalog.v1</text>
+<line x1="518.0" y1="1048" x2="691.0" y2="1048" stroke="#c2410c" stroke-width="2.5"  marker-end="url(#ao)"/>
+<line x1="518.0" y1="1048" x2="873.0" y2="1048" stroke="#c2410c" stroke-width="2.5"  marker-end="url(#ao)"/>
+<circle cx="518.0" cy="1048" r="6.5" fill="#c2410c"/>
+<text x="36" y="1088" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Seats or train run changed</text>
+<text x="36" y="1104" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">irctc.inventory.v1</text>
+<line x1="882.0" y1="1090" x2="709.0" y2="1090" stroke="#c2410c" stroke-width="2.5"  marker-end="url(#ao)"/>
+<line x1="882.0" y1="1090" x2="1055.0" y2="1090" stroke="#c2410c" stroke-width="2.5"  marker-end="url(#ao)"/>
+<circle cx="882.0" cy="1090" r="6.5" fill="#c2410c"/>
+<text x="36" y="1130" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Start, cancel, refund</text>
+<text x="36" y="1146" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">irctc.payments.commands.v1</text>
+<line x1="1064.0" y1="1132" x2="1237.0" y2="1132" stroke="#c2410c" stroke-width="2.5"  marker-end="url(#ao)"/>
+<circle cx="1064.0" cy="1132" r="6.5" fill="#c2410c"/>
+<text x="36" y="1172" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Paid, failed, refunded</text>
+<text x="36" y="1188" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">irctc.payments.events.v1</text>
+<line x1="1246.0" y1="1174" x2="1073.0" y2="1174" stroke="#c2410c" stroke-width="2.5"  marker-end="url(#ao)"/>
+<circle cx="1246.0" cy="1174" r="6.5" fill="#c2410c"/>
+<text x="36" y="1214" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Send an email</text>
+<text x="36" y="1230" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">irctc.notifications.v1</text>
+<line x1="336.0" y1="1216" x2="1419.0" y2="1216" stroke="#c2410c" stroke-width="2.5"  marker-end="url(#ao)"/>
+<circle cx="336.0" cy="1216" r="6.5" fill="#c2410c"/>
+<text x="36" y="1256" font-size="13.5" fill="#14213d" font-weight="600" text-anchor="start">Send an email</text>
+<text x="36" y="1272" font-size="12" fill="#51607a" font-weight="400" text-anchor="start">irctc.notifications.v1</text>
+<line x1="1064.0" y1="1258" x2="1419.0" y2="1258" stroke="#c2410c" stroke-width="2.5"  marker-end="url(#ao)"/>
+<circle cx="1064.0" cy="1258" r="6.5" fill="#c2410c"/>
+<text x="30" y="1326" font-size="13.5" fill="#51607a" font-weight="400" text-anchor="start">How to read the two tables: the dot is the sender and the arrow points to the receiver.</text></svg>

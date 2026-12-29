@@ -33,10 +33,12 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
 
+// A simple page that shows the service is running.
 app.get('/', (req, res) => {
   res.json({ message: 'IRCTC user service is running' });
 });
 
+// Docker calls this to check that the process is alive.
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'userservice' });
 });
@@ -51,15 +53,21 @@ if (config.nodeEnv !== 'production') {
 
 app.use(errorHandler);
 
+// Logs a startup failure and exits, so Docker can restart the service.
 function handleStartupError(error) {
   logger.error('Failed to start user service', { error: error.message, stack: error.stack });
   process.exit(1);
 }
 
+// Checks the settings and connections, then starts the web server and background jobs.
 async function startServer() {
-  if (config.requireGateway && (!config.gatewaySharedSecret || config.gatewaySharedSecret.length < 32)) {
+  if (
+    config.requireGateway &&
+    (!config.gatewaySharedSecret || config.gatewaySharedSecret.length < 32)
+  ) {
     throw new Error('Set GATEWAY_SHARED_SECRET before requiring gateway access');
   }
+
   encryptionKey(config.notificationEncryptionKey);
   await connectRedis();
   await connectKafka();
@@ -77,6 +85,7 @@ async function startServer() {
 
 startServer().catch(handleStartupError);
 
+// Stops new requests first, then background jobs, then connections.
 async function shutdown() {
   if (stopping) return;
   stopping = true;
@@ -88,10 +97,11 @@ async function shutdown() {
   if (redisClient.isOpen) await redisClient.close();
 }
 
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
-  shutdown().catch(() => { logger.error('User service shutdown failed'); process.exitCode = 1; });
-});
-
-
-
-
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    shutdown().catch(() => {
+      logger.error('User service shutdown failed');
+      process.exitCode = 1;
+    });
+  });
+}

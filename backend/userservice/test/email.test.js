@@ -39,7 +39,9 @@ describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
     const hash = createHash('sha256').update(email).digest('hex');
     const prefix = `userservice:signup-otp:{${hash}}`;
     const keys = [`${prefix}:code`, `${prefix}:cooldown`];
-    t.after(async () => { await redisClient.del(keys); });
+    t.after(async () => {
+      await redisClient.del(keys);
+    });
     return { email, keys };
   }
 
@@ -80,6 +82,7 @@ describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
       assert.equal(result.reason.statusCode, 429);
       assert.ok(result.reason.retryAfter > 0 && result.reason.retryAfter <= 60);
     }
+
     assert.equal(messages.length, 1);
   });
 
@@ -102,6 +105,7 @@ describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       assert.equal(await verifyOtp(email, wrong), false);
     }
+
     assert.equal(await verifyOtp(email, otp), false);
   });
 
@@ -125,19 +129,25 @@ describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
 
   it('clears a failed publication so the user can retry immediately', async (t) => {
     const { email } = challenge(t);
-    notifications.publishNotification = async () => { throw new Error('Simulated Kafka publication failure'); };
+    notifications.publishNotification = async () => {
+      throw new Error('Simulated Kafka publication failure');
+    };
+
     await assert.rejects(sendOtp(email), (error) => error.statusCode === 503);
 
     notifications.publishNotification = async (message) => {
       messages.push(message);
     };
+
     await sendOtp(email);
     assert.equal(await verifyOtp(email, deliveredCode()), true);
   });
 
   it('clears the challenge when Kafka rejects the publication', async (t) => {
     const { email, keys } = challenge(t);
-    notifications.publishNotification = async () => { throw new Error('Kafka rejected the publication'); };
+    notifications.publishNotification = async () => {
+      throw new Error('Kafka rejected the publication');
+    };
 
     await assert.rejects(sendOtp(email), (error) => error.statusCode === 503);
     assert.equal(await redisClient.exists(keys[0]), 0);
@@ -148,8 +158,14 @@ describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
     const { email, keys } = challenge(t);
     let rejectFirst;
     let signalFirst;
-    const firstStarted = new Promise((resolve) => { signalFirst = resolve; });
-    const firstDelivery = new Promise((resolve, reject) => { rejectFirst = reject; });
+
+    const firstStarted = new Promise((resolve) => {
+      signalFirst = resolve;
+    });
+    const firstDelivery = new Promise((resolve, reject) => {
+      rejectFirst = reject;
+    });
+
     let callCount = 0;
     notifications.publishNotification = async (message) => {
       messages.push(message);
@@ -174,7 +190,10 @@ describe('signup email OTPs with Redis', { timeout: 30000 }, () => {
   it('validates input and handles missing OTPs', async (t) => {
     const { email } = challenge(t);
     await assert.rejects(sendOtp('invalid-email'), (error) => error.statusCode === 400);
-    await assert.rejects(sendOtp(['first@example.com', 'second@example.com']), (error) => error.statusCode === 400);
+    await assert.rejects(
+      sendOtp(['first@example.com', 'second@example.com']),
+      (error) => error.statusCode === 400,
+    );
     assert.equal(await verifyOtp(email, '12345'), false);
     assert.equal(await verifyOtp(email, 123456), false);
     assert.equal(await verifyOtp(email, '123456'), false);

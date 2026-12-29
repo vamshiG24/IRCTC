@@ -36,6 +36,8 @@ const questions = [
     'Booking emails are delivered asynchronously to your verified account email. Check your inbox and spam folder. Your current booking and ticket remain available in My journeys while the email is being delivered.',
   ],
 ];
+
+// Common questions and answers.
 export default function Help() {
   const [open, setOpen] = useState(0);
   return (
@@ -49,7 +51,9 @@ export default function Help() {
           <br />
           <span className="serif-word">Asked Questions.</span>
         </h1>
-        <p>Everything you need to know about search, seat holds, payments, PNR, and cancellations.</p>
+        <p>
+          Everything you need to know about search, seat holds, payments, PNR, and cancellations.
+        </p>
       </div>
       <div className="help-cards">
         {[

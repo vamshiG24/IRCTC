@@ -92,6 +92,7 @@ const quickServices = [
   },
 ];
 
+// The home page: search form, popular routes and services.
 export default function Home() {
   return (
     <>

@@ -55,15 +55,25 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     if (redisClient.isReady && issuedSessionIds.size) {
       await redisClient.del([...issuedSessionIds].map((id) => `userservice:session:${id}`));
     }
+
     await prisma.$disconnect();
     if (redisClient.isOpen) redisClient.destroy();
   });
 
   async function account(t, extra = {}) {
     const email = `login-test-${randomUUID()}@example.com`;
+
     const user = await prisma.user.create({
-      data: { firstName: 'Login', lastName: 'Test', email, passwordHash, isEmailVerified: true, ...extra },
+      data: {
+        firstName: 'Login',
+        lastName: 'Test',
+        email,
+        passwordHash,
+        isEmailVerified: true,
+        ...extra,
+      },
     });
+
     t.after(async () => {
       await prisma.user.deleteMany({ where: { id: user.id } });
       await redisClient.del(`userservice:profile:${user.id}`);
@@ -76,12 +86,15 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
       method,
       headers: {
         'Content-Type': 'application/json',
-        Cookie: Object.entries(cookies).map(([name, value]) => `${name}=${value}`).join('; '),
+        Cookie: Object.entries(cookies)
+          .map(([name, value]) => `${name}=${value}`)
+          .join('; '),
         ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(10000),
     });
+
     const rawCookies = response.headers.getSetCookie();
     const receivedCookies = {};
     for (const line of rawCookies) {
@@ -93,9 +106,13 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
       const claims = jwt.decode(value);
       if (claims?.sid) issuedSessionIds.add(claims.sid);
     }
+
     return {
-      status: response.status, body: await response.json(), headers: response.headers,
-      rawCookies, cookies: receivedCookies,
+      status: response.status,
+      body: await response.json(),
+      headers: response.headers,
+      rawCookies,
+      cookies: receivedCookies,
     };
   }
 
@@ -112,9 +129,11 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
 
   it('sets HTTP-only cookies and stores only a refresh-token hash in Redis', async (t) => {
     const user = await account(t);
+
     const response = await request('/login', {
       body: { email: `  ${user.email.toUpperCase()}  `, password },
     });
+
     assert.equal(response.status, 200);
     assert.equal(response.body.user.id, user.id);
     assert.equal('passwordHash' in response.body.user, false);
@@ -126,8 +145,15 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
       assert.match(line, /HttpOnly/);
       assert.match(line, /SameSite=Lax/);
     }
-    assert.match(response.rawCookies.find((line) => line.startsWith('accessToken=')), /Path=\/(?:;|$)/);
-    assert.match(response.rawCookies.find((line) => line.startsWith('refreshToken=')), /Path=\/api\/v1\/auth(?:;|$)/);
+
+    assert.match(
+      response.rawCookies.find((line) => line.startsWith('accessToken=')),
+      /Path=\/(?:;|$)/,
+    );
+    assert.match(
+      response.rawCookies.find((line) => line.startsWith('refreshToken=')),
+      /Path=\/api\/v1\/auth(?:;|$)/,
+    );
     const access = jwt.decode(response.cookies.accessToken);
     const refreshClaims = jwt.decode(response.cookies.refreshToken);
     assert.equal(access.exp - access.iat, 900);
@@ -136,7 +162,10 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     assert.equal(access.sid, refreshClaims.sid);
     const stored = JSON.parse(await redisClient.get(`userservice:session:${access.sid}`));
     assert.equal(stored.userId, user.id);
-    assert.equal(stored.refreshHash, createHash('sha256').update(response.cookies.refreshToken).digest('hex'));
+    assert.equal(
+      stored.refreshHash,
+      createHash('sha256').update(response.cookies.refreshToken).digest('hex'),
+    );
     assert.equal(JSON.stringify(stored).includes(response.cookies.refreshToken), false);
     const ttl = await redisClient.ttl(`userservice:session:${access.sid}`);
     assert.ok(ttl > 0 && ttl <= 604800);
@@ -165,9 +194,15 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
 
   it('validates login input and rejects unverified users', async (t) => {
     const user = await account(t, { isEmailVerified: false });
-    for (const body of [[], {}, { email: user.email }, { email: user.email, password: 'x'.repeat(129) }]) {
+    for (const body of [
+      [],
+      {},
+      { email: user.email },
+      { email: user.email, password: 'x'.repeat(129) },
+    ]) {
       assert.equal((await request('/login', { body })).status, 400);
     }
+
     const unverified = await request('/login', { body: { email: user.email, password } });
     assert.equal(unverified.status, 403);
     assert.equal(unverified.rawCookies.length, 0);
@@ -188,13 +223,20 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     const session = await signIn(user);
     await redisClient.expire(`userservice:profile:${user.id}`, 60);
     const originalFind = prisma.user.findUnique;
-    prisma.user.findUnique = async () => { throw new Error('Profile cache hit should not query PostgreSQL'); };
+    prisma.user.findUnique = async () => {
+      throw new Error('Profile cache hit should not query PostgreSQL');
+    };
+
     let response;
-    try { response = await request('/me', { method: 'GET', cookies: session.cookies }); }
-    finally { prisma.user.findUnique = originalFind; }
+    try {
+      response = await request('/me', { method: 'GET', cookies: session.cookies });
+    } finally {
+      prisma.user.findUnique = originalFind;
+    }
+
     assert.equal(response.status, 200);
     assert.deepEqual(response.body.user, session.body.user);
-    assert.ok(await redisClient.ttl(`userservice:profile:${user.id}`) <= 60);
+    assert.ok((await redisClient.ttl(`userservice:profile:${user.id}`)) <= 60);
   });
 
   it('reloads an expired cache from PostgreSQL once and caches the fresh profile', async (t) => {
@@ -204,22 +246,36 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     await redisClient.expire(`userservice:profile:${user.id}`, 0);
     const originalFind = prisma.user.findUnique;
     let reads = 0;
-    prisma.user.findUnique = async (...args) => { reads += 1; return originalFind.apply(prisma.user, args); };
+    prisma.user.findUnique = async (...args) => {
+      reads += 1;
+      return originalFind.apply(prisma.user, args);
+    };
+
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const response = await request('/me', { method: 'GET', cookies: session.cookies });
         assert.equal(response.status, 200);
         assert.equal(response.body.user.firstName, 'Updated');
       }
-    } finally { prisma.user.findUnique = originalFind; }
+    } finally {
+      prisma.user.findUnique = originalFind;
+    }
+
     assert.equal(reads, 1);
-    assert.equal(JSON.parse(await redisClient.get(`userservice:profile:${user.id}`)).firstName, 'Updated');
+    assert.equal(
+      JSON.parse(await redisClient.get(`userservice:profile:${user.id}`)).firstName,
+      'Updated',
+    );
   });
 
   it('recovers from malformed or mismatched cached profiles', async (t) => {
     const user = await account(t);
     const session = await signIn(user);
-    for (const value of ['{invalid JSON', JSON.stringify({ ...session.body.user, id: randomUUID() }), JSON.stringify({ ...session.body.user, isEmailVerified: false })]) {
+    for (const value of [
+      '{invalid JSON',
+      JSON.stringify({ ...session.body.user, id: randomUUID() }),
+      JSON.stringify({ ...session.body.user, isEmailVerified: false }),
+    ]) {
       await redisClient.set(`userservice:profile:${user.id}`, value, { EX: 300 });
       const response = await request('/me', { method: 'GET', cookies: session.cookies });
       assert.equal(response.status, 200);
@@ -230,9 +286,16 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
   it('excludes unexpected sensitive fields from a cached profile response', async (t) => {
     const user = await account(t);
     const session = await signIn(user);
-    await redisClient.set(`userservice:profile:${user.id}`, JSON.stringify({
-      ...session.body.user, passwordHash: 'private-hash', googleId: 'private-identity', refreshToken: 'private-token',
-    }), { EX: 300 });
+    await redisClient.set(
+      `userservice:profile:${user.id}`,
+      JSON.stringify({
+        ...session.body.user,
+        passwordHash: 'private-hash',
+        googleId: 'private-identity',
+        refreshToken: 'private-token',
+      }),
+      { EX: 300 },
+    );
     const response = await request('/me', { method: 'GET', cookies: session.cookies });
     assert.equal(response.status, 200);
     assert.deepEqual(response.body.user, session.body.user);
@@ -245,9 +308,14 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
       if (key === `userservice:profile:${user.id}`) throw new Error('Cache write failed');
       return originalSet.call(redisClient, key, ...args);
     };
+
     let session;
-    try { session = await signIn(user); }
-    finally { redisClient.set = originalSet; }
+    try {
+      session = await signIn(user);
+    } finally {
+      redisClient.set = originalSet;
+    }
+
     assert.ok(session.cookies.accessToken);
     assert.equal((await request('/me', { method: 'GET', cookies: session.cookies })).status, 200);
   });
@@ -260,9 +328,14 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
       if (key === `userservice:profile:${user.id}`) throw new Error('Cache read failed');
       return originalGet.call(redisClient, key, ...args);
     };
+
     let response;
-    try { response = await request('/me', { method: 'GET', cookies: session.cookies }); }
-    finally { redisClient.get = originalGet; }
+    try {
+      response = await request('/me', { method: 'GET', cookies: session.cookies });
+    } finally {
+      redisClient.get = originalGet;
+    }
+
     assert.equal(response.status, 200);
     assert.deepEqual(response.body.user, session.body.user);
   });
@@ -297,7 +370,8 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     const user = await account(t);
     const loggedIn = await signIn(user);
     for (const cookies of [
-      {}, { accessToken: 'invalid' },
+      {},
+      { accessToken: 'invalid' },
       { accessToken: loggedIn.cookies.refreshToken },
       { refreshToken: loggedIn.cookies.refreshToken },
     ]) {
@@ -320,7 +394,11 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
   it('renews an expired access token using the valid refresh cookie', async (t) => {
     const user = await account(t);
     const original = await signIn(user);
-    const expired = signedAccess(original.cookies.accessToken, { exp: Math.floor(Date.now() / 1000) - 1 });
+
+    const expired = signedAccess(original.cookies.accessToken, {
+      exp: Math.floor(Date.now() / 1000) - 1,
+    });
+
     const cookies = { ...original.cookies, accessToken: expired };
     assert.equal((await request('/me', { method: 'GET', cookies })).status, 401);
     const refreshed = await request('/refresh', { cookies });
@@ -331,7 +409,12 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
   it('rejects expired refresh tokens and clears cookies', async (t) => {
     const user = await account(t);
     const original = await signIn(user);
-    const claims = { ...jwt.decode(original.cookies.refreshToken), exp: Math.floor(Date.now() / 1000) - 1 };
+
+    const claims = {
+      ...jwt.decode(original.cookies.refreshToken),
+      exp: Math.floor(Date.now() / 1000) - 1,
+    };
+
     const token = jwt.sign(claims, config.refreshTokenSecret, { algorithm: 'HS256' });
     const response = await request('/refresh', { cookies: { refreshToken: token } });
     assert.equal(response.status, 401);
@@ -343,7 +426,11 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     const user = await account(t);
     const original = await signIn(user);
     assert.equal((await request('/refresh')).status, 401);
-    assert.equal((await request('/refresh', { cookies: { refreshToken: original.cookies.accessToken } })).status, 401);
+    assert.equal(
+      (await request('/refresh', { cookies: { refreshToken: original.cookies.accessToken } }))
+        .status,
+      401,
+    );
     assert.equal((await request('/refresh', { cookies: original.cookies })).status, 200);
   });
 
@@ -361,10 +448,12 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
   it('accepts only one simultaneous refresh and detects reuse', async (t) => {
     const user = await account(t);
     const original = await signIn(user);
+
     const responses = await Promise.all([
       request('/refresh', { cookies: original.cookies }),
       request('/refresh', { cookies: original.cookies }),
     ]);
+
     assert.deepEqual(responses.map((response) => response.status).sort(), [200, 401]);
     const winner = responses.find((response) => response.status === 200);
     assert.equal((await request('/me', { method: 'GET', cookies: winner.cookies })).status, 401);
@@ -378,7 +467,10 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     assert.equal(response.cookies.accessToken, '');
     assert.equal(response.cookies.refreshToken, '');
     assert.equal(await redisClient.exists(`userservice:profile:${user.id}`), 0);
-    assert.match(response.rawCookies.find((line) => line.startsWith('refreshToken=')), /Path=\/api\/v1\/auth(?:;|$)/);
+    assert.match(
+      response.rawCookies.find((line) => line.startsWith('refreshToken=')),
+      /Path=\/api\/v1\/auth(?:;|$)/,
+    );
     assert.equal((await request('/me', { method: 'GET', cookies: original.cookies })).status, 401);
     assert.equal((await request('/refresh', { cookies: original.cookies })).status, 401);
     assert.equal((await request('/logout')).status, 200);
@@ -411,7 +503,9 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
   it('sets Secure cookies in production and clears them with the same options', async (t) => {
     const originalEnv = config.nodeEnv;
     config.nodeEnv = 'production';
-    t.after(() => { config.nodeEnv = originalEnv; });
+    t.after(() => {
+      config.nodeEnv = originalEnv;
+    });
     const user = await account(t);
     const response = await signIn(user);
     for (const cookie of response.rawCookies) assert.match(cookie, /; Secure/);
@@ -422,17 +516,27 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
   it('allows credentialed frontend requests and blocks untrusted origins', async (t) => {
     const user = await account(t);
     const body = { email: user.email, password };
-    for (const headers of [{ Origin: 'https://untrusted.example' }, { Origin: 'null' }, { 'Sec-Fetch-Site': 'cross-site' }]) {
+    for (const headers of [
+      { Origin: 'https://untrusted.example' },
+      { Origin: 'null' },
+      { 'Sec-Fetch-Site': 'cross-site' },
+    ]) {
       const blocked = await request('/login', { body, headers });
       assert.equal(blocked.status, 403);
       assert.equal(blocked.rawCookies.length, 0);
       assert.equal(blocked.headers.get('access-control-allow-origin'), null);
     }
+
     const allowed = await request('/login', { body, headers: { Origin: config.frontendOrigin } });
     assert.equal(allowed.status, 200);
     assert.equal(allowed.headers.get('access-control-allow-origin'), config.frontendOrigin);
     assert.equal(allowed.headers.get('access-control-allow-credentials'), 'true');
-    const blockedLogout = await request('/logout', { cookies: allowed.cookies, headers: { Origin: 'https://untrusted.example' } });
+
+    const blockedLogout = await request('/logout', {
+      cookies: allowed.cookies,
+      headers: { Origin: 'https://untrusted.example' },
+    });
+
     assert.equal(blockedLogout.status, 403);
     assert.equal((await request('/me', { method: 'GET', cookies: allowed.cookies })).status, 200);
   });
@@ -442,6 +546,7 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
     const original = await signIn(user);
     const withoutExpiry = { ...jwt.decode(original.cookies.accessToken) };
     delete withoutExpiry.exp;
+
     const tokens = [
       signedAccess(original.cookies.accessToken, { iss: 'wrong-issuer' }),
       signedAccess(original.cookies.accessToken, { aud: 'wrong-audience' }),
@@ -449,15 +554,21 @@ describe('cookie login and refresh sessions', { timeout: 60000 }, () => {
       signedAccess(original.cookies.accessToken, {}, { algorithm: 'HS384' }),
       jwt.sign(withoutExpiry, config.accessTokenSecret, { algorithm: 'HS256' }),
     ];
+
     for (const token of tokens) {
-      assert.equal((await request('/me', { method: 'GET', cookies: { accessToken: token } })).status, 401);
+      assert.equal(
+        (await request('/me', { method: 'GET', cookies: { accessToken: token } })).status,
+        401,
+      );
     }
   });
 
   it('fails closed when token secrets are missing or identical', async (t) => {
     const user = await account(t);
     const original = config.refreshTokenSecret;
-    t.after(() => { config.refreshTokenSecret = original; });
+    t.after(() => {
+      config.refreshTokenSecret = original;
+    });
     config.refreshTokenSecret = '';
     assert.equal((await request('/login', { body: { email: user.email, password } })).status, 503);
     config.refreshTokenSecret = config.accessTokenSecret;

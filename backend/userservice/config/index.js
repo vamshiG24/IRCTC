@@ -14,9 +14,20 @@ module.exports = {
   port,
   nodeEnv: process.env.NODE_ENV || 'development',
   logLevel: process.env.LOG_LEVEL || 'info',
-  redisUrl: withServiceHost(process.env.REDIS_URL, process.env.REDIS_HOST, process.env.REDIS_INTERNAL_PORT),
-  databaseUrl: withServiceHost(process.env.DATABASE_URL, process.env.DATABASE_HOST, process.env.DATABASE_INTERNAL_PORT),
-  kafkaBrokers: (process.env.KAFKA_BROKERS || 'localhost:9092').split(',').map((broker) => broker.trim()).filter(Boolean),
+  redisUrl: withServiceHost(
+    process.env.REDIS_URL,
+    process.env.REDIS_HOST,
+    process.env.REDIS_INTERNAL_PORT,
+  ),
+  databaseUrl: withServiceHost(
+    process.env.DATABASE_URL,
+    process.env.DATABASE_HOST,
+    process.env.DATABASE_INTERNAL_PORT,
+  ),
+  kafkaBrokers: (process.env.KAFKA_BROKERS || 'localhost:9092')
+    .split(',')
+    .map((broker) => broker.trim())
+    .filter(Boolean),
   kafkaClientId: process.env.KAFKA_CLIENT_ID || 'userservice',
   notificationTopic: process.env.KAFKA_NOTIFICATION_TOPIC || 'irctc.notifications.v1',
   notificationEncryptionKey: process.env.NOTIFICATION_ENCRYPTION_KEY,
@@ -31,6 +42,7 @@ module.exports = {
   bookingServiceUrl: process.env.BOOKING_SERVICE_URL || 'http://localhost:3006',
   gatewaySharedSecret: process.env.GATEWAY_SHARED_SECRET,
   gatewayTrustedProxy: process.env.GATEWAY_TRUSTED_PROXY || 'loopback',
-  requireGateway: process.env.REQUIRE_GATEWAY === 'true' || (process.env.NODE_ENV === 'production' && process.env.REQUIRE_GATEWAY !== 'false'),
+  requireGateway:
+    process.env.REQUIRE_GATEWAY === 'true' ||
+    (process.env.NODE_ENV === 'production' && process.env.REQUIRE_GATEWAY !== 'false'),
 };
-

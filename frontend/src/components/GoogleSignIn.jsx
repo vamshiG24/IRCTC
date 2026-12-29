@@ -3,6 +3,8 @@ import { api } from '../lib/api';
 import { Button } from './UI';
 
 let googleScript;
+
+// Loads Google's script once, and allows another try if it fails.
 function loadGoogle() {
   if (window.google?.accounts?.id) return Promise.resolve();
   googleScript ||= new Promise((resolve, reject) => {
@@ -15,10 +17,13 @@ function loadGoogle() {
       script.remove();
       reject(new Error('Google sign-in couldn’t load. You can use your email instead.'));
     };
+
     document.head.append(script);
   });
   return googleScript;
 }
+
+// The Google button, plus a short name form for accounts without a name.
 export default function GoogleSignIn({ onSuccess }) {
   const element = useRef(null);
   const onSuccessRef = useRef(onSuccess);
@@ -27,6 +32,8 @@ export default function GoogleSignIn({ onSuccess }) {
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [credential, setCredential] = useState(null);
+
+  // Sends Google's credential to the server. Status 422 means a name is still needed.
   async function finish(value, names = {}) {
     setLoading(true);
     setError('');
@@ -36,6 +43,7 @@ export default function GoogleSignIn({ onSuccess }) {
         body: { credential: value, ...names },
         refresh: false,
       });
+
       onSuccessRef.current(result.user);
     } catch (e) {
       setError(e.message);
@@ -44,22 +52,28 @@ export default function GoogleSignIn({ onSuccess }) {
       setLoading(false);
     }
   }
+
+  // Loads Google's button and a one-time challenge that ties the sign-in to this browser.
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
+
     const startTimer = setTimeout(async () => {
       try {
         await loadGoogle();
         if (!active) return;
+
         const challenge = await api('/auth/google/challenge', {
           signal: controller.signal,
           refresh: false,
         });
+
         if (!active || !element.current) return;
         window.google.accounts.id.initialize({
           client_id: challenge.clientId,
           nonce: challenge.nonce,
           auto_select: false,
+          // Google calls this after the user picks an account.
           callback: (result) => finish(result.credential),
         });
         element.current.replaceChildren();
@@ -73,7 +87,9 @@ export default function GoogleSignIn({ onSuccess }) {
       } catch (e) {
         if (!active) return;
         if (e.status === 502) {
-          setError('Cannot reach the API gateway (HTTP 502). Start Docker / backend services and retry.');
+          setError(
+            'Cannot reach the API gateway (HTTP 502). Start Docker / backend services and retry.',
+          );
         } else if (e.status === 503) {
           setError('Google sign-in is not available right now. Use email to continue.');
         } else {
@@ -83,6 +99,7 @@ export default function GoogleSignIn({ onSuccess }) {
         if (active) setLoading(false);
       }
     }, 0);
+
     return () => {
       active = false;
       clearTimeout(startTimer);

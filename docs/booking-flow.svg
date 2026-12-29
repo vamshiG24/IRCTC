@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 932" width="1360" height="932" font-family="Segoe UI, Arial, sans-serif" role="img" aria-labelledby="t d"><title id="t">Booking flow</title><desc id="d">Seven steps from choosing seats to the ticket email, the booking status after each step, and how failures are undone.</desc><defs><marker id="ak" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#14213d"/></marker><marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#b91c1c"/></marker><marker id="am" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#51607a"/></marker><marker id="ap" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6d28d9"/></marker><marker id="ao" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker></defs><rect x="0" y="0" width="1360" height="932" rx="0" fill="#f7f9fc" stroke="none" stroke-width="0" />
+<text x="30" y="44" font-size="26" fill="#14213d" font-weight="700" text-anchor="start">What happens when someone books a ticket</text>
+<text x="30" y="68" font-size="15" fill="#51607a" font-weight="400" text-anchor="start">Browser requests pass through the API gateway. Each step is saved before the next one starts, so after a crash the booking continues where it stopped.</text>
+<rect x="62" y="92" width="176" height="50" rx="10" fill="#fff" stroke="#1d4ed8" stroke-width="2" />
+<text x="150" y="114" font-size="16" fill="#1d4ed8" font-weight="700" text-anchor="middle">Browser</text>
+<text x="150" y="132" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">React website</text>
+<line x1="150" y1="142" x2="150" y2="624" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<rect x="277" y="92" width="176" height="50" rx="10" fill="#fff" stroke="#1d4ed8" stroke-width="2" />
+<text x="365" y="114" font-size="16" fill="#1d4ed8" font-weight="700" text-anchor="middle">Booking</text>
+<text x="365" y="132" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">runs the saga</text>
+<line x1="365" y1="142" x2="365" y2="624" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<rect x="492" y="92" width="176" height="50" rx="10" fill="#fff" stroke="#1d4ed8" stroke-width="2" />
+<text x="580" y="114" font-size="16" fill="#1d4ed8" font-weight="700" text-anchor="middle">Inventory</text>
+<text x="580" y="132" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">owns the seats</text>
+<line x1="580" y1="142" x2="580" y2="624" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<rect x="707" y="92" width="176" height="50" rx="10" fill="#fff" stroke="#1d4ed8" stroke-width="2" />
+<text x="795" y="114" font-size="16" fill="#1d4ed8" font-weight="700" text-anchor="middle">Payment</text>
+<text x="795" y="132" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">owns the money</text>
+<line x1="795" y1="142" x2="795" y2="624" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<rect x="922" y="92" width="176" height="50" rx="10" fill="#fff" stroke="#1d4ed8" stroke-width="2" />
+<text x="1010" y="114" font-size="16" fill="#1d4ed8" font-weight="700" text-anchor="middle">Notification</text>
+<text x="1010" y="132" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">sends emails</text>
+<line x1="1010" y1="142" x2="1010" y2="624" stroke="#c9d3e3" stroke-width="1.5" stroke-dasharray="3 4" />
+<line x1="150" y1="204" x2="356" y2="204" stroke="#6d28d9" stroke-width="2.5"  marker-end="url(#ap)"/>
+<circle cx="150" cy="204" r="6.5" fill="#6d28d9"/>
+<text x="164" y="194" font-size="14.5" font-weight="700" fill="#6d28d9" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">1  Book these seats</text>
+<text x="164" y="223" font-size="12.5" fill="#51607a" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">One key per attempt, so a retry never books twice</text>
+<line x1="365" y1="270" x2="571" y2="270" stroke="#6d28d9" stroke-width="2.5"  marker-end="url(#ap)"/>
+<circle cx="365" cy="270" r="6.5" fill="#6d28d9"/>
+<text x="379" y="260" font-size="14.5" font-weight="700" fill="#6d28d9" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">2  Hold the seats</text>
+<text x="379" y="289" font-size="12.5" fill="#51607a" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">For 5 minutes</text>
+<line x1="365" y1="336" x2="786" y2="336" stroke="#c2410c" stroke-width="2.5" stroke-dasharray="9 5" marker-end="url(#ao)"/>
+<circle cx="365" cy="336" r="6.5" fill="#c2410c"/>
+<text x="379" y="326" font-size="14.5" font-weight="700" fill="#c2410c" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">3  Collect this amount</text>
+<text x="379" y="355" font-size="12.5" fill="#51607a" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">The fare is worked out by the server</text>
+<line x1="150" y1="402" x2="786" y2="402" stroke="#6d28d9" stroke-width="2.5"  marker-end="url(#ap)"/>
+<circle cx="150" cy="402" r="6.5" fill="#6d28d9"/>
+<text x="164" y="392" font-size="14.5" font-weight="700" fill="#6d28d9" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">4  Pay</text>
+<text x="164" y="421" font-size="12.5" fill="#51607a" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">Demo payment or Razorpay test mode</text>
+<line x1="795" y1="468" x2="374" y2="468" stroke="#c2410c" stroke-width="2.5" stroke-dasharray="9 5" marker-end="url(#ao)"/>
+<circle cx="795" cy="468" r="6.5" fill="#c2410c"/>
+<text x="379" y="458" font-size="14.5" font-weight="700" fill="#c2410c" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">5  Payment succeeded</text>
+<text x="379" y="487" font-size="12.5" fill="#51607a" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">Signed, so it cannot be faked</text>
+<line x1="365" y1="534" x2="571" y2="534" stroke="#6d28d9" stroke-width="2.5"  marker-end="url(#ap)"/>
+<circle cx="365" cy="534" r="6.5" fill="#6d28d9"/>
+<text x="379" y="524" font-size="14.5" font-weight="700" fill="#6d28d9" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">6  Confirm the seats</text>
+<text x="379" y="553" font-size="12.5" fill="#51607a" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">The hold becomes a booking</text>
+<line x1="365" y1="600" x2="1001" y2="600" stroke="#c2410c" stroke-width="2.5" stroke-dasharray="9 5" marker-end="url(#ao)"/>
+<circle cx="365" cy="600" r="6.5" fill="#c2410c"/>
+<text x="379" y="590" font-size="14.5" font-weight="700" fill="#c2410c" stroke="#f7f9fc" stroke-width="5" paint-order="stroke">7  Send the ticket email</text>
+<text x="1230" y="112" font-size="16" fill="#14213d" font-weight="700" text-anchor="middle">Booking status</text>
+<text x="1230" y="131" font-size="12.5" fill="#51607a" font-weight="400" text-anchor="middle">saved in the database</text>
+<rect x="1130" y="174" width="200" height="124" rx="10" fill="#eaf1ff" stroke="#1d4ed8" stroke-width="1.5" />
+<text x="1230" y="241.0" font-size="14.5" fill="#1d4ed8" font-weight="700" text-anchor="middle">RESERVING</text>
+<rect x="1130" y="306" width="200" height="163.59999999999997" rx="10" fill="#fff1e7" stroke="#c2410c" stroke-width="1.5" />
+<text x="1230" y="392.79999999999995" font-size="14.5" fill="#c2410c" font-weight="700" text-anchor="middle">AWAITING_PAYMENT</text>
+<rect x="1130" y="477.59999999999997" width="200" height="84.40000000000002" rx="10" fill="#eaf1ff" stroke="#1d4ed8" stroke-width="1.5" />
+<text x="1230" y="524.8" font-size="14.5" fill="#1d4ed8" font-weight="700" text-anchor="middle">CONFIRMING</text>
+<rect x="1130" y="570" width="200" height="58" rx="10" fill="#e8f7f0" stroke="#047857" stroke-width="1.5" />
+<text x="1230" y="604.0" font-size="14.5" fill="#047857" font-weight="700" text-anchor="middle">CONFIRMED</text>
+<rect x="20" y="648" width="1320" height="208" rx="14" fill="#fff" stroke="#b91c1c" stroke-width="1.5" />
+<text x="40" y="678" font-size="17" fill="#b91c1c" font-weight="700" text-anchor="start">When something goes wrong</text>
+<text x="1320" y="678" font-size="13" fill="#51607a" font-weight="400" text-anchor="end">Undoing finished steps is called compensation</text>
+<text x="40" y="712" font-size="14.5" fill="#14213d" font-weight="600" text-anchor="start">Someone else took the seat first</text>
+<text x="470" y="712" font-size="16" fill="#b91c1c" font-weight="700" text-anchor="start">→</text>
+<text x="505" y="712" font-size="14.5" fill="#14213d" font-weight="400" text-anchor="start">Nothing was charged</text>
+<text x="850" y="712" font-size="16" fill="#b91c1c" font-weight="700" text-anchor="start">→</text>
+<text x="885" y="712" font-size="14.5" fill="#b91c1c" font-weight="600" text-anchor="start">FAILED</text>
+<text x="40" y="748" font-size="14.5" fill="#14213d" font-weight="600" text-anchor="start">Payment fails, or 5 minutes pass</text>
+<text x="470" y="748" font-size="16" fill="#b91c1c" font-weight="700" text-anchor="start">→</text>
+<text x="505" y="748" font-size="14.5" fill="#14213d" font-weight="400" text-anchor="start">Release the seats</text>
+<text x="850" y="748" font-size="16" fill="#b91c1c" font-weight="700" text-anchor="start">→</text>
+<text x="885" y="748" font-size="14.5" fill="#b91c1c" font-weight="600" text-anchor="start">CANCELLED</text>
+<text x="40" y="784" font-size="14.5" fill="#14213d" font-weight="600" text-anchor="start">The user or the railway cancels after payment</text>
+<text x="470" y="784" font-size="16" fill="#b91c1c" font-weight="700" text-anchor="start">→</text>
+<text x="505" y="784" font-size="14.5" fill="#14213d" font-weight="400" text-anchor="start">Release the seats, then refund</text>
+<text x="850" y="784" font-size="16" fill="#b91c1c" font-weight="700" text-anchor="start">→</text>
+<text x="885" y="784" font-size="14.5" fill="#b91c1c" font-weight="600" text-anchor="start">CANCELLED after the refund</text>
+<text x="40" y="820" font-size="14.5" fill="#14213d" font-weight="600" text-anchor="start">The payment arrives after the time limit</text>
+<text x="470" y="820" font-size="16" fill="#b91c1c" font-weight="700" text-anchor="start">→</text>
+<text x="505" y="820" font-size="14.5" fill="#14213d" font-weight="400" text-anchor="start">Refund it</text>
+<text x="850" y="820" font-size="16" fill="#b91c1c" font-weight="700" text-anchor="start">→</text>
+<text x="885" y="820" font-size="14.5" fill="#b91c1c" font-weight="600" text-anchor="start">CANCELLED after the refund</text>
+<line x1="30" y1="898" x2="80" y2="898" stroke="#6d28d9" stroke-width="2.5"  marker-end="url(#ap)"/>
+<text x="92" y="903" font-size="13.5" fill="#51607a" font-weight="400" text-anchor="start">Direct call (HTTP): waits for a reply</text>
+<line x1="360" y1="898" x2="410" y2="898" stroke="#c2410c" stroke-width="2.5" stroke-dasharray="9 5" marker-end="url(#ao)"/>
+<text x="422" y="903" font-size="13.5" fill="#51607a" font-weight="400" text-anchor="start">Event (Kafka): stored until the receiver has handled it</text></svg>

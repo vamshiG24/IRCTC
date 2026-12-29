@@ -7,12 +7,14 @@ if (!config.databaseUrl) {
 }
 
 // Reuse the same client and connection pool, including across module reloads.
-const prisma = globalThis.userServicePrisma || new PrismaClient({
-  adapter: new PrismaPg({
-    connectionString: config.databaseUrl,
-    connectionTimeoutMillis: 5000,
-  }),
-});
+const prisma =
+  globalThis.userServicePrisma ||
+  new PrismaClient({
+    adapter: new PrismaPg({
+      connectionString: config.databaseUrl,
+      connectionTimeoutMillis: 5000,
+    }),
+  });
 
 globalThis.userServicePrisma = prisma;
 

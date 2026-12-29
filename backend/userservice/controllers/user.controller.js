@@ -4,13 +4,16 @@ const prisma = require('../config/prisma');
 const { redisClient, connectRedis } = require('../config/redis');
 const { deleteUserAndQueueCancellation } = require('../events/accountDeletions');
 const { sendOtp, verifyOtp, normalizeEmail } = require('../utils/email');
+
 const {
   createSession,
   revokeSession,
   revokeAllUserSessions,
   listUserSessions,
 } = require('../utils/tokens');
+
 const { setAuthCookies, clearAuthCookies } = require('../utils/authCookies');
+
 const {
   publicUserFields,
   cacheUserProfile,
@@ -21,40 +24,51 @@ const UUID_REGEX = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12
 const ALLOWED_PROFILE_FIELDS = new Set(['firstName', 'lastName']);
 let dummyPasswordHash;
 
+// Creates an error with an HTTP status, which the error handler sends to the client.
 function requestError(message, statusCode) {
   return Object.assign(new Error(message), { statusCode });
 }
 
+// Returns the JSON body, or reports that it is missing.
 function requestBody(req) {
   if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
     throw requestError('A JSON request body is required', 400);
   }
+
   return req.body;
 }
 
+// Checks and trims a first or last name.
 function validateName(value, field) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 100) {
     throw requestError(`${field} must contain between 1 and 100 characters`, 400);
   }
+
   return value.trim();
 }
 
+// Checks the length of a new password. Long passwords are safer than complicated rules.
 function validateNewPassword(password, field = 'New password') {
   if (typeof password !== 'string' || password.length < 15 || password.length > 128) {
     throw requestError(`${field} must contain between 15 and 128 characters`, 400);
   }
+
   return password;
 }
 
+// Checks a password. Without a stored password it checks a dummy one, so both cases take the same
+// time.
 async function verifyPasswordOrDummy(hash, candidate) {
   if (!hash && !dummyPasswordHash) {
     dummyPasswordHash = argon2.hash(randomBytes(32).toString('hex'), { type: argon2.argon2id });
   }
-  const targetHash = hash || await dummyPasswordHash;
+
+  const targetHash = hash || (await dummyPasswordHash);
   const matches = await argon2.verify(targetHash, candidate);
   return Boolean(hash && matches);
 }
 
+// Changes the name. Other fields, such as role or email, are rejected.
 async function updateProfile(req, res, next) {
   try {
     const body = requestBody(req);
@@ -62,13 +76,17 @@ async function updateProfile(req, res, next) {
     if (keys.length === 0) {
       throw requestError('Provide firstName or lastName to update', 400);
     }
+
     const disallowed = keys.filter((key) => !ALLOWED_PROFILE_FIELDS.has(key));
     if (disallowed.length > 0) {
       throw requestError(`Fields cannot be updated here: ${disallowed.join(', ')}`, 400);
     }
 
     const data = {};
-    if (Object.hasOwn(body, 'firstName')) data.firstName = validateName(body.firstName, 'firstName');
+    if (Object.hasOwn(body, 'firstName')) {
+      data.firstName = validateName(body.firstName, 'firstName');
+    }
+
     if (Object.hasOwn(body, 'lastName')) data.lastName = validateName(body.lastName, 'lastName');
 
     const user = await prisma.user.update({
@@ -76,6 +94,7 @@ async function updateProfile(req, res, next) {
       data,
       select: publicUserFields,
     });
+
     if (user.isEmailVerified) {
       await cacheUserProfile(user);
     } else {
@@ -91,10 +110,12 @@ async function updateProfile(req, res, next) {
       clearAuthCookies(res);
       return next(requestError('Account not found', 404));
     }
+
     return next(error);
   }
 }
 
+// Changes the password after checking the current one.
 async function changePassword(req, res, next) {
   try {
     const body = requestBody(req);
@@ -102,6 +123,7 @@ async function changePassword(req, res, next) {
     if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > 128) {
       throw requestError('Current password is required', 400);
     }
+
     validateNewPassword(newPassword);
     if (newPassword === currentPassword) {
       throw requestError('New password must be different from your current password', 400);
@@ -111,12 +133,14 @@ async function changePassword(req, res, next) {
       where: { id: req.auth.userId },
       select: { ...publicUserFields, passwordHash: true },
     });
+
     if (!user || !user.isEmailVerified) {
       await invalidateUserProfile(req.auth.userId);
       await revokeSession(req.auth.sessionId, req.auth.userId);
       clearAuthCookies(res);
       throw requestError('Session is no longer valid. Please log in again', 401);
     }
+
     if (!user.passwordHash) {
       throw requestError('This account signs in with Google and has no password to change', 400);
     }
@@ -127,6 +151,7 @@ async function changePassword(req, res, next) {
     }
 
     const passwordHash = await argon2.hash(newPassword, { type: argon2.argon2id });
+
     const updated = await prisma.user.update({
       where: { id: user.id },
       data: { passwordHash },
@@ -146,6 +171,7 @@ async function changePassword(req, res, next) {
   }
 }
 
+// Lists the devices on which the user is signed in.
 async function listSessions(req, res, next) {
   try {
     const sessions = await listUserSessions(req.auth.userId, req.auth.sessionId);
@@ -156,6 +182,7 @@ async function listSessions(req, res, next) {
   }
 }
 
+// Signs out one device. Users can only end their own sessions.
 async function revokeOneSession(req, res, next) {
   try {
     const { sessionId } = req.params;
@@ -168,8 +195,14 @@ async function revokeOneSession(req, res, next) {
     if (!stored) {
       throw requestError('Session not found', 404);
     }
+
     let session;
-    try { session = JSON.parse(stored); } catch { session = null; }
+    try {
+      session = JSON.parse(stored);
+    } catch {
+      session = null;
+    }
+
     if (!session || session.userId !== req.auth.userId) {
       throw requestError('Session not found', 404);
     }
@@ -178,12 +211,14 @@ async function revokeOneSession(req, res, next) {
     if (sessionId === req.auth.sessionId) {
       clearAuthCookies(res);
     }
+
     return res.status(200).json({ message: 'Session revoked successfully' });
   } catch (error) {
     return next(error);
   }
 }
 
+// Signs out every device.
 async function logoutAll(req, res, next) {
   try {
     const revokedSessions = await revokeAllUserSessions(req.auth.userId);
@@ -198,13 +233,17 @@ async function logoutAll(req, res, next) {
   }
 }
 
+// Deletes the user's own account after they confirm it. Their upcoming bookings are cancelled in
+// the background.
 async function deleteAccount(req, res, next) {
   try {
     const body = requestBody(req);
+
     const user = await prisma.user.findUnique({
       where: { id: req.auth.userId },
       select: { id: true, passwordHash: true },
     });
+
     if (!user) {
       await revokeAllUserSessions(req.auth.userId);
       await invalidateUserProfile(req.auth.userId);
@@ -216,6 +255,7 @@ async function deleteAccount(req, res, next) {
       if (typeof body.password !== 'string' || !body.password || body.password.length > 128) {
         throw requestError('Password is required to delete your account', 400);
       }
+
       const matches = await verifyPasswordOrDummy(user.passwordHash, body.password);
       if (!matches) {
         throw requestError('Password is incorrect', 401);
@@ -240,13 +280,16 @@ async function deleteAccount(req, res, next) {
       clearAuthCookies(res);
       return next(requestError('Account not found', 404));
     }
+
     return next(error);
   }
 }
 
+// Step 1 of a password reset: sends a code by email.
 async function requestPasswordResetOtp(req, res, next) {
   try {
     const email = normalizeEmail(requestBody(req).email);
+
     const user = await prisma.user.findUnique({
       where: { email },
       select: { id: true, isEmailVerified: true, passwordHash: true },
@@ -254,7 +297,10 @@ async function requestPasswordResetOtp(req, res, next) {
 
     // Every email gets the same cooldown, errors and response. Only a real password
     // account is sent a code, so the reply does not reveal whether one exists.
-    await sendOtp(email, { purpose: 'reset', deliver: Boolean(user?.isEmailVerified && user.passwordHash) });
+    await sendOtp(email, {
+      purpose: 'reset',
+      deliver: Boolean(user?.isEmailVerified && user.passwordHash),
+    });
     return res.status(202).json({
       message: 'If an account with that email exists, a reset code has been queued',
       expiresIn: 300,
@@ -263,10 +309,12 @@ async function requestPasswordResetOtp(req, res, next) {
     if (error.statusCode === 429 && error.retryAfter) {
       res.set('Retry-After', String(error.retryAfter));
     }
+
     return next(error);
   }
 }
 
+// Step 2 of a password reset: checks the code and saves the new password.
 async function resetPassword(req, res, next) {
   try {
     const body = requestBody(req);
@@ -275,9 +323,10 @@ async function resetPassword(req, res, next) {
     if (typeof otp !== 'string' || !/^\d{6}$/.test(otp)) {
       throw requestError('A six-digit verification code is required', 400);
     }
+
     validateNewPassword(newPassword);
 
-    if (!await verifyOtp(email, otp, { purpose: 'reset' })) {
+    if (!(await verifyOtp(email, otp, { purpose: 'reset' }))) {
       throw requestError('Verification code is invalid or expired', 400);
     }
 
@@ -285,6 +334,7 @@ async function resetPassword(req, res, next) {
       where: { email },
       select: { id: true, isEmailVerified: true, passwordHash: true },
     });
+
     if (!user || !user.isEmailVerified || !user.passwordHash) {
       throw requestError('Verification code is invalid or expired', 400);
     }
@@ -307,6 +357,7 @@ async function resetPassword(req, res, next) {
   }
 }
 
+// Lists users for admins, with search, a role filter and pages.
 async function listUsers(req, res, next) {
   try {
     const rawPage = req.query.page === undefined ? 1 : Number(req.query.page);
@@ -321,8 +372,10 @@ async function listUsers(req, res, next) {
       if (!['USER', 'ADMIN'].includes(roleFilter)) {
         throw requestError('Role filter must be USER or ADMIN', 400);
       }
+
       where.role = roleFilter;
     }
+
     if (q) {
       where.OR = [
         { email: { contains: q, mode: 'insensitive' } },
@@ -352,16 +405,19 @@ async function listUsers(req, res, next) {
   }
 }
 
+// Returns one user for admins.
 async function getUserById(req, res, next) {
   try {
     const { id } = req.params;
     if (!UUID_REGEX.test(id)) {
       throw requestError('Invalid user ID', 400);
     }
+
     const user = await prisma.user.findUnique({ where: { id }, select: publicUserFields });
     if (!user) {
       throw requestError('User not found', 404);
     }
+
     res.set('Cache-Control', 'no-store');
     return res.status(200).json({ user });
   } catch (error) {
@@ -369,12 +425,14 @@ async function getUserById(req, res, next) {
   }
 }
 
+// Lets an admin delete another user. Admins cannot delete themselves here.
 async function deleteUserById(req, res, next) {
   try {
     const { id } = req.params;
     if (!UUID_REGEX.test(id)) {
       throw requestError('Invalid user ID', 400);
     }
+
     if (id === req.auth.userId) {
       throw requestError('Use DELETE /api/v1/users/me to delete your own account', 400);
     }
@@ -388,6 +446,7 @@ async function deleteUserById(req, res, next) {
     if (error.code === 'P2025') {
       return next(requestError('User not found', 404));
     }
+
     return next(error);
   }
 }

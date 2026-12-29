@@ -14,6 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import { Button, ErrorNotice, Loading } from '../components/UI';
 import GoogleSignIn from '../components/GoogleSignIn';
 
+// The admin login page. A normal user is told that the account has no admin access.
 export default function AdminLogin() {
   const { user, loading, login, logout, setUser } = useAuth();
   const [form, setForm] = useState({ email: '', password: '' });
@@ -21,6 +22,7 @@ export default function AdminLogin() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  // Signs in.
   async function submit(event) {
     event.preventDefault();
     setBusy(true);
@@ -34,6 +36,7 @@ export default function AdminLogin() {
     }
   }
 
+  // Signs out so that another account can be used.
   async function switchAccount() {
     setBusy(true);
     setError('');
@@ -47,12 +50,14 @@ export default function AdminLogin() {
     }
   }
 
-  if (loading)
+  if (loading) {
     return (
       <main className="container page-main">
         <Loading>Checking your account…</Loading>
       </main>
     );
+  }
+
   if (user?.role === 'ADMIN') return <Navigate to="/admin" replace />;
 
   return (

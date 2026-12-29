@@ -17,6 +17,7 @@ import GoogleSignIn from '../components/GoogleSignIn';
 import DestinationArt from '../components/DestinationArt';
 import { safeReturnPath } from '../lib/format';
 
+// The page for login, signup and admin signup.
 export default function Auth({ signup = false, adminSignup = false }) {
   const { user, login, setUser } = useAuth();
   const navigate = useNavigate();
@@ -24,6 +25,7 @@ export default function Auth({ signup = false, adminSignup = false }) {
   const next = adminSignup ? '/admin/login' : safeReturnPath(params.get('next'));
   const loginPath = adminSignup ? '/admin/login' : `/login?next=${encodeURIComponent(next)}`;
   const signupPath = adminSignup ? '/admin/signup' : `/signup?next=${encodeURIComponent(next)}`;
+
   const [form, setForm] = useState({
     firstName: '',
     lastName: '',
@@ -32,19 +34,25 @@ export default function Auth({ signup = false, adminSignup = false }) {
     otp: '',
     inviteCode: '',
   });
+
   const [step, setStep] = useState('details');
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [cooldown, setCooldown] = useState(0);
+  // Counts down until another code can be sent.
   useEffect(() => {
     if (!cooldown) return;
     const timer = setTimeout(() => setCooldown((value) => value - 1), 1000);
     return () => clearTimeout(timer);
   }, [cooldown]);
   if (user) return <Navigate to={next} replace />;
+
+  // Updates the field the user is typing in.
   const change = (event) =>
     setForm((value) => ({ ...value, [event.target.name]: event.target.value }));
+
+  // Emails a code and starts the 60-second wait before another can be sent.
   async function sendCode() {
     setBusy(true);
     setError('');
@@ -63,6 +71,8 @@ export default function Auth({ signup = false, adminSignup = false }) {
       setBusy(false);
     }
   }
+
+  // Signup first sends a code, then creates the account and signs in. Login signs in directly.
   async function submit(event) {
     event.preventDefault();
     if (signup && step === 'details') return sendCode();
@@ -82,6 +92,7 @@ export default function Auth({ signup = false, adminSignup = false }) {
           return;
         }
       }
+
       await login({ email: form.email, password: form.password });
       navigate(next, { replace: true });
     } catch (e) {
@@ -90,6 +101,7 @@ export default function Auth({ signup = false, adminSignup = false }) {
       setBusy(false);
     }
   }
+
   return (
     <main className="auth-page container">
       <section className="auth-story">

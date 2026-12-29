@@ -1,3 +1,4 @@
+// Draws the illustration for a city.
 export default function DestinationArt({ city = 'jaipur' }) {
   const colors = {
     jaipur: ['#f1d2b5', '#d98e6e', '#a65444'],
@@ -5,6 +6,7 @@ export default function DestinationArt({ city = 'jaipur' }) {
     agra: ['#d2debc', '#f7edcf', '#b4b88a'],
     bengaluru: ['#c7d1b2', '#83a182', '#426d58'],
   };
+
   const [sky, building, dark] = colors[city] || colors.jaipur;
   return (
     <svg viewBox="0 0 400 255" aria-hidden="true" className={`destination-art art-${city}`}>

@@ -13,11 +13,13 @@ import { api, query } from '../lib/api';
 import { dateLabel, labelState, money, timeLabel, travelClasses } from '../lib/format';
 import { Button, EmptyState, ErrorNotice, Loading } from '../components/UI';
 
+// The list of the user's bookings, page by page.
 export default function Journeys() {
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
+  // Loads one page of bookings. Changing the page cancels the previous request.
   useEffect(() => {
     const controller = new AbortController();
     setData(null);

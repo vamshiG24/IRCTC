@@ -4,11 +4,15 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { Pause, Play } from 'lucide-react';
 
+// A box with rounded corners. Frees its graphics memory when it is removed.
 function Box({ size = [1, 1, 1], color, radius = 0.08, ...props }) {
+  // Builds the shape again only when its size changes.
   const geometry = useMemo(
     () => new RoundedBoxGeometry(...size, 2, radius),
     [size[0], size[1], size[2], radius],
   );
+
+  // Frees graphics memory when the shape is no longer used.
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <mesh geometry={geometry} castShadow receiveShadow {...props}>
@@ -17,6 +21,7 @@ function Box({ size = [1, 1, 1], color, radius = 0.08, ...props }) {
   );
 }
 
+// A simple tree.
 function Tree({ x, z, scale = 1, color = '#286252' }) {
   return (
     <group position={[x, 0.3, z]} scale={scale}>
@@ -34,6 +39,7 @@ function Tree({ x, z, scale = 1, color = '#286252' }) {
   );
 }
 
+// One carriage, or the engine.
 function Carriage({ engine = false, ...props }) {
   return (
     <group {...props}>
@@ -94,9 +100,12 @@ function Carriage({ engine = false, ...props }) {
   );
 }
 
+// Moves the train around the oval track. It stands still for people who prefer less motion.
 function MovingTrain({ reduced }) {
   const train = useRef([]);
   const progress = useRef(0);
+
+  // The oval path that the train follows.
   const path = useMemo(
     () =>
       new THREE.CatmullRomCurve3(
@@ -108,7 +117,10 @@ function MovingTrain({ reduced }) {
       ),
     [],
   );
+
+  // The gap between carriages, as a fraction of the whole track.
   const spacing = useMemo(() => 2.08 / path.getLength(), [path]);
+  // Runs before every frame. Each carriage follows the one in front at a fixed distance.
   useFrame((_, delta) => {
     if (!reduced) progress.current += Math.min(delta, 0.05) * 0.012;
     for (let i = 0; i < 3; i++) {
@@ -136,7 +148,9 @@ function MovingTrain({ reduced }) {
   );
 }
 
+// The two rails and the sleepers.
 function Rails() {
+  // Two rails, one on each side of the path.
   const curves = useMemo(
     () =>
       [-0.34, 0.34].map(
@@ -155,6 +169,7 @@ function Rails() {
       ),
     [],
   );
+
   return (
     <>
       {curves.map((curve, i) => (
@@ -181,6 +196,7 @@ function Rails() {
   );
 }
 
+// The small station building.
 function Station() {
   return (
     <group position={[-0.3, 0.35, -1.3]} rotation={[0, -0.2, 0]}>
@@ -215,8 +231,10 @@ function Station() {
   );
 }
 
+// The whole island, which turns slightly with the mouse.
 function World({ reduced }) {
   const world = useRef();
+  // Runs before every frame and turns the island slowly towards the mouse.
   useFrame(({ pointer }) => {
     if (!world.current || reduced) return;
     world.current.rotation.y = THREE.MathUtils.lerp(
@@ -308,6 +326,7 @@ function World({ reduced }) {
   );
 }
 
+// A flat picture shown while 3D is loading or not supported.
 function Poster() {
   return (
     <svg
@@ -360,25 +379,33 @@ function Poster() {
   );
 }
 
+// Shows the flat picture if 3D fails.
 class SceneBoundary extends Component {
   state = { failed: false };
+  // React calls this after a crash.
   static getDerivedStateFromError() {
     return { failed: true };
   }
+  // Shows the picture after a crash, otherwise the 3D scene.
   render() {
     return this.state.failed ? <Poster /> : this.props.children;
   }
 }
 
+// The 3D scene. It pauses when it is off screen, to save battery.
 export default function TrainScene() {
   const container = useRef(null);
   const [visible, setVisible] = useState(true);
   const [paused, setPaused] = useState(false);
+
   const [reduced, setReduced] = useState(
     () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
+
+  // Watches the "reduce motion" setting and whether the scene is on screen.
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    // Follows changes to the "reduce motion" setting.
     const update = () => setReduced(media.matches);
     media.addEventListener('change', update);
     const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));

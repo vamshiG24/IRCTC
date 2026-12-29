@@ -15,15 +15,14 @@ const { createHoldService } = require('./services/holds');
 
 const CONCURRENCY = Math.max(2, Number(process.env.CONCURRENCY || 100));
 
+// Finds the value below which a share of the results fall. p95 means 95% were at least this fast.
 function percentile(sortedValues, p) {
   if (!sortedValues.length) return 0;
-  const index = Math.min(
-    sortedValues.length - 1,
-    Math.ceil((p / 100) * sortedValues.length) - 1,
-  );
+  const index = Math.min(sortedValues.length - 1, Math.ceil((p / 100) * sortedValues.length) - 1);
   return Number(sortedValues[index].toFixed(2));
 }
 
+// Lets many buyers try to hold the same seat at once and checks that exactly one succeeds.
 async function main() {
   const runId = randomUUID();
   const scheduleId = randomUUID();
@@ -108,11 +107,13 @@ async function main() {
     });
 
     const startedAt = performance.now();
+
     const outcomes = await Promise.allSettled(
       Array.from({ length: CONCURRENCY }, async () => {
         const bookingId = randomUUID();
         const userId = randomUUID();
         const t0 = performance.now();
+
         const result = await holds.create(bookingId, {
           userId,
           runId,
@@ -123,9 +124,11 @@ async function main() {
           deadlineAt,
           requestedSeatIds: [seatId],
         });
+
         return { result, elapsedMs: performance.now() - t0 };
       }),
     );
+
     const totalWallMs = Number((performance.now() - startedAt).toFixed(2));
 
     const held = [];

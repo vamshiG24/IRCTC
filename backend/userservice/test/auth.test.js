@@ -56,10 +56,14 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
     notifications.publishNotification = originalSend;
     if (server) await new Promise((resolve) => server.close(resolve));
     if (redisClient.isReady) {
-      for await (const keys of redisClient.scanIterator({ MATCH: `userservice:rate-limit:${rateScope}:*`, COUNT: 100 })) {
+      for await (const keys of redisClient.scanIterator({
+        MATCH: `userservice:rate-limit:${rateScope}:*`,
+        COUNT: 100,
+      })) {
         if (keys.length) await redisClient.del(keys);
       }
     }
+
     await prisma.$disconnect();
     if (redisClient.isOpen) redisClient.destroy();
   });
@@ -83,6 +87,7 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(10000),
     });
+
     return { status: response.status, headers: response.headers, body: await response.json() };
   }
 
@@ -95,12 +100,19 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
   }
 
   function signupBody(email, otp) {
-    return { firstName: 'Alex', lastName: 'Kumar', email, password: 'Correct horse battery 42!', otp };
+    return {
+      firstName: 'Alex',
+      lastName: 'Kumar',
+      email,
+      password: 'Correct horse battery 42!',
+      otp,
+    };
   }
 
   it('creates a verified account and stores an Argon2id hash without returning it', async (t) => {
     const { email } = account(t);
     const otp = await requestOtp(email);
+
     const response = await post('/api/v1/auth/signup', {
       ...signupBody(`  ${email.toUpperCase()}  `, otp),
       firstName: '  Alex  ',
@@ -159,9 +171,13 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
 
   it('requires a password for email signup even though passwordHash is nullable', async (t) => {
     const { email } = account(t);
+
     const response = await post('/api/v1/auth/signup', {
-      ...signupBody(email, '123456'), password: undefined, isEmailVerified: true,
+      ...signupBody(email, '123456'),
+      password: undefined,
+      isEmailVerified: true,
     });
+
     assert.equal(response.status, 400);
     assert.match(response.body.error.message, /Password/);
     assert.equal(await prisma.user.count({ where: { email } }), 0);
@@ -170,6 +186,7 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
   it('validates names, email, password length, OTP type, and request body', async (t) => {
     const { email } = account(t);
     const valid = signupBody(email, '123456');
+
     const cases = [
       [{ ...valid, firstName: ' ' }, /firstName/],
       [{ ...valid, lastName: 'x'.repeat(101) }, /lastName/],
@@ -179,6 +196,7 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
       [{ ...valid, otp: 123456 }, /six-digit/],
       [[], /JSON request body/],
     ];
+
     for (const [body, expectedMessage] of cases) {
       const response = await post('/api/v1/auth/signup', body);
       assert.equal(response.status, 400);
@@ -189,7 +207,10 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
   it('does not log submitted credentials from malformed JSON', async () => {
     const originalError = logger.error;
     const logged = [];
-    logger.error = (...args) => { logged.push(args); };
+    logger.error = (...args) => {
+      logged.push(args);
+    };
+
     try {
       const response = await fetch(`${baseUrl}/api/v1/auth/signup`, {
         method: 'POST',
@@ -197,6 +218,7 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
         body: '{"password":do-not-log-this-secret}',
         signal: AbortSignal.timeout(5000),
       });
+
       const body = await response.json();
       assert.equal(response.status, 400);
       assert.equal(body.error.message, 'Invalid JSON body');
@@ -209,7 +231,9 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
 
   it('protects an existing account, including one without a password hash', async (t) => {
     const { email } = account(t);
-    await prisma.user.create({ data: { firstName: 'Existing', lastName: 'User', email, isEmailVerified: true } });
+    await prisma.user.create({
+      data: { firstName: 'Existing', lastName: 'User', email, isEmailVerified: true },
+    });
     const request = await post('/api/v1/auth/signup/otp', { email: email.toUpperCase() });
     const signupResponse = await post('/api/v1/auth/signup', signupBody(email, '123456'));
     assert.equal(request.status, 409);
@@ -221,10 +245,12 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
   it('creates only one account when the same OTP is submitted concurrently', async (t) => {
     const { email } = account(t);
     const otp = await requestOtp(email);
+
     const results = await Promise.all([
       post('/api/v1/auth/signup', signupBody(email, otp)),
       post('/api/v1/auth/signup', signupBody(email, otp)),
     ]);
+
     assert.equal(results.filter((response) => response.status === 201).length, 1);
     assert.ok(results.every((response) => [201, 400, 409].includes(response.status)));
     assert.equal(await prisma.user.count({ where: { email } }), 1);
@@ -241,7 +267,10 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
 
   it('handles Kafka failures without creating an account or exposing provider details', async (t) => {
     const { email } = account(t);
-    notifications.publishNotification = async () => { throw new Error('Private provider response'); };
+    notifications.publishNotification = async () => {
+      throw new Error('Private provider response');
+    };
+
     const response = await post('/api/v1/auth/signup/otp', { email });
     assert.equal(response.status, 503);
     assert.equal(response.body.error.message, 'Internal server error');
@@ -249,9 +278,18 @@ describe('signup HTTP handlers with PostgreSQL and Redis', { timeout: 30000 }, (
   });
 
   it('shares rate-limit counters across middleware instances', async () => {
-    const first = await fetch(`${baseUrl}/limited-a`, { method: 'POST', signal: AbortSignal.timeout(5000) });
+    const first = await fetch(`${baseUrl}/limited-a`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(5000),
+    });
+
     await first.text();
-    const second = await fetch(`${baseUrl}/limited-b`, { method: 'POST', signal: AbortSignal.timeout(5000) });
+
+    const second = await fetch(`${baseUrl}/limited-b`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(5000),
+    });
+
     const body = await second.json();
     assert.equal(first.status, 204);
     assert.equal(second.status, 429);

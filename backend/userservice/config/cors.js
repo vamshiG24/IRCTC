@@ -4,6 +4,7 @@ const allowedOrigins = new Set([config.frontendOrigin, config.apiOrigin, config.
 
 const corsOptions = {
   credentials: true,
+  // Only the configured websites may call the API from a browser.
   origin(origin, callback) {
     callback(null, !origin || allowedOrigins.has(origin));
   },

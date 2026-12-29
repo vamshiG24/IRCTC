@@ -45,40 +45,72 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
     logger.silent = true;
     await connectRedis();
     await admin.connect();
-    await admin.createTopics({ waitForLeaders: true, topics: [config.notificationTopic, dlqTopic].map((topic) => ({
-      topic, numPartitions: 1, replicationFactor: 1,
-      configEntries: [{ name: 'retention.ms', value: '3600000' }],
-    })) });
+    await admin.createTopics({
+      waitForLeaders: true,
+      topics: [config.notificationTopic, dlqTopic].map((topic) => ({
+        topic,
+        numPartitions: 1,
+        replicationFactor: 1,
+        configEntries: [{ name: 'retention.ms', value: '3600000' }],
+      })),
+    });
     const app = express();
     app.use(express.json());
     app.post('/signup/otp', sendSignupOtp);
     app.post('/signup', signup);
     app.use(errorHandler);
     server = app.listen(0);
-    await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
+    await new Promise((resolve, reject) => {
+      server.once('listening', resolve);
+      server.once('error', reject);
+    });
     baseUrl = `http://localhost:${server.address().port}`;
     const store = createProcessedEventStore(notificationPool);
+
     const handleEmail = createEmailHandler({
-      eventStore: { ...store, claim: async event => {
-        if (databaseOffline) { blockedClaims += 1; throw new Error('Simulated database outage'); }
-        return store.claim(event);
-      } }, config: { ...config, gmailUser: 'test@gmail.com', emailFromName: 'IRCTC Demo' }, logger,
+      eventStore: {
+        ...store,
+        claim: async (event) => {
+          if (databaseOffline) {
+            blockedClaims += 1;
+            throw new Error('Simulated database outage');
+          }
+
+          return store.claim(event);
+        },
+      },
+      config: { ...config, gmailUser: 'test@gmail.com', emailFromName: 'IRCTC Demo' },
+      logger,
       wait: async () => {},
-      mailer: { sendMail: async (message) => {
-        if (failing) throw new Error('Private SMTP response with secrets');
-        messages.push(message);
-        return { accepted: [message.to] };
-      } },
+      mailer: {
+        sendMail: async (message) => {
+          if (failing) throw new Error('Private SMTP response with secrets');
+          messages.push(message);
+          return { accepted: [message.to] };
+        },
+      },
     });
-    worker = createNotificationConsumer({ kafka, config: {
-      notificationTopic: config.notificationTopic, dlqTopic, kafkaGroupId: groupId,
-    }, logger, handleEmail: async (event, heartbeat) => {
-      if (event?.id) events.add(event.id);
-      return handleEmail(event, heartbeat);
-    } });
+
+    worker = createNotificationConsumer({
+      kafka,
+      config: {
+        notificationTopic: config.notificationTopic,
+        dlqTopic,
+        kafkaGroupId: groupId,
+      },
+      logger,
+      handleEmail: async (event, heartbeat) => {
+        if (event?.id) events.add(event.id);
+        return handleEmail(event, heartbeat);
+      },
+    });
     await reader.connect();
     await reader.subscribe({ topic: dlqTopic, fromBeginning: true });
-    await reader.run({ eachMessage: async ({ message }) => { failures.push(JSON.parse(message.value.toString())); } });
+    await reader.run({
+      eachMessage: async ({ message }) => {
+        failures.push(JSON.parse(message.value.toString()));
+      },
+    });
   });
 
   after(async () => {
@@ -88,11 +120,19 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
     if (server) await new Promise((resolve) => server.close(resolve));
     await disconnectKafka();
     await prisma.user.deleteMany({ where: { email: { in: emails } } });
+
     const keys = emails.flatMap((email) => {
       const hash = createHash('sha256').update(email).digest('hex');
       return [`userservice:signup-otp:{${hash}}:code`, `userservice:signup-otp:{${hash}}:cooldown`];
     });
-    if (events.size) await notificationPool.query('DELETE FROM processed_events WHERE event_id = ANY($1::uuid[])', [[...events]]);
+
+    if (events.size) {
+      await notificationPool.query(
+        'DELETE FROM processed_events WHERE event_id = ANY($1::uuid[])',
+        [[...events]],
+      );
+    }
+
     await notificationPool.end();
     if (keys.length) await redisClient.del(keys);
     await admin.deleteGroups([groupId, dlqGroup]);
@@ -108,13 +148,18 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
       if (await predicate()) return;
       await delay(50);
     }
+
     assert.fail(`Timed out waiting for ${description}`);
   }
+
   async function post(path, body) {
     const response = await fetch(baseUrl + path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(20000),
     });
+
     return { status: response.status, body: await response.json() };
   }
 
@@ -128,9 +173,21 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
     await worker.start();
     await until(() => messages.length === 1, 'OTP consumer delivery');
     const otp = messages[0].text.match(/\b\d{6}\b/)[0];
-    const registered = await post('/signup', { email, firstName: 'Kafka', lastName: 'Tester', password: 'A long Kafka test password!', otp });
+
+    const registered = await post('/signup', {
+      email,
+      firstName: 'Kafka',
+      lastName: 'Tester',
+      password: 'A long Kafka test password!',
+      otp,
+    });
+
     assert.equal(registered.status, 201);
-    const row = await prisma.notificationOutbox.findFirstOrThrow({ where: { userId: registered.body.user.id } });
+
+    const row = await prisma.notificationOutbox.findFirstOrThrow({
+      where: { userId: registered.body.user.id },
+    });
+
     events.add(row.id);
     await publishPendingWelcomeEvents({ eventIds: [row.id] });
     await until(() => messages.length === 2, 'welcome consumer delivery');
@@ -141,16 +198,31 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
     await notifications.publishNotification(row.payload);
     const offsets = await admin.fetchTopicOffsets(config.notificationTopic);
     await until(async () => {
-      const [{ partitions }] = await admin.fetchOffsets({ groupId, topics: [config.notificationTopic] });
+      const [{ partitions }] = await admin.fetchOffsets({
+        groupId,
+        topics: [config.notificationTopic],
+      });
+
       return partitions[0].offset === offsets[0].offset;
     }, 'duplicate event acknowledgement');
     assert.equal(messages.length, 2);
-    const { rows: [processed] } = await notificationPool.query('SELECT status FROM processed_events WHERE event_id = $1', [row.id]);
+
+    const {
+      rows: [processed],
+    } = await notificationPool.query('SELECT status FROM processed_events WHERE event_id = $1', [
+      row.id,
+    ]);
+
     assert.equal(processed.status, 'sent');
   });
 
   it('leaves a database-blocked event pending and resumes delivery after recovery', async () => {
-    const event = notificationEvent(WELCOME_EMAIL, { email: 'database-recovery-test@example.com', firstName: 'Recovery', userId: randomUUID() });
+    const event = notificationEvent(WELCOME_EMAIL, {
+      email: 'database-recovery-test@example.com',
+      firstName: 'Recovery',
+      userId: randomUUID(),
+    });
+
     events.add(event.id);
     const count = messages.length;
     databaseOffline = true;
@@ -158,21 +230,41 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
       await notifications.publishNotification(event);
       await until(() => blockedClaims > 0, 'database outage observed');
       assert.equal(messages.length, count);
-      assert.equal(failures.some(failure => failure.eventId === event.id), false);
-    } finally { databaseOffline = false; }
+      assert.equal(
+        failures.some((failure) => failure.eventId === event.id),
+        false,
+      );
+    } finally {
+      databaseOffline = false;
+    }
+
     await until(() => messages.length === count + 1, 'delivery after database recovery');
     await until(async () => {
-      const { rows: [row] } = await notificationPool.query('SELECT status FROM processed_events WHERE event_id = $1', [event.id]);
+      const {
+        rows: [row],
+      } = await notificationPool.query('SELECT status FROM processed_events WHERE event_id = $1', [
+        event.id,
+      ]);
+
       return row?.status === 'sent';
     }, 'durable sent status after recovery');
   });
 
   it('dead-letters failed delivery without copying the recipient or SMTP details', async () => {
     failing = true;
-    const event = notificationEvent(WELCOME_EMAIL, { email: 'private-pipeline-test@example.com', firstName: 'Failure', userId: randomUUID() });
+
+    const event = notificationEvent(WELCOME_EMAIL, {
+      email: 'private-pipeline-test@example.com',
+      firstName: 'Failure',
+      userId: randomUUID(),
+    });
+
     events.add(event.id);
     await notifications.publishNotification(event);
-    await until(() => failures.some((failure) => failure.eventId === event.id), 'delivery dead letter');
+    await until(
+      () => failures.some((failure) => failure.eventId === event.id),
+      'delivery dead letter',
+    );
     const record = failures.find((failure) => failure.eventId === event.id);
     assert.equal(record.reason, 'EMAIL_DELIVERY_FAILED');
     assert.equal(record.source.topic, config.notificationTopic);
@@ -182,13 +274,29 @@ describe('real Kafka signup notification pipeline with mocked SMTP', { timeout: 
   });
 
   it('dead-letters malformed messages and continues processing the partition', async () => {
-    await producer.send({ topic: config.notificationTopic, acks: -1, messages: [{ value: 'not-json secret OTP 123456' }] });
-    await until(() => failures.some((failure) => failure.reason === 'INVALID_JSON'), 'malformed event dead letter');
+    await producer.send({
+      topic: config.notificationTopic,
+      acks: -1,
+      messages: [{ value: 'not-json secret OTP 123456' }],
+    });
+    await until(
+      () => failures.some((failure) => failure.reason === 'INVALID_JSON'),
+      'malformed event dead letter',
+    );
     const record = failures.find((failure) => failure.reason === 'INVALID_JSON');
     assert.equal(JSON.stringify(record).includes('123456'), false);
-    const event = notificationEvent(WELCOME_EMAIL, { email: 'recovered-pipeline-test@example.com', firstName: 'Recovered', userId: randomUUID() });
+
+    const event = notificationEvent(WELCOME_EMAIL, {
+      email: 'recovered-pipeline-test@example.com',
+      firstName: 'Recovered',
+      userId: randomUUID(),
+    });
+
     events.add(event.id);
     await notifications.publishNotification(event);
-    await until(() => messages.some((message) => message.to === event.data.email), 'partition recovery');
+    await until(
+      () => messages.some((message) => message.to === event.data.email),
+      'partition recovery',
+    );
   });
 });

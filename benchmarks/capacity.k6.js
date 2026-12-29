@@ -20,15 +20,17 @@ export const options = {
   },
 };
 
+// One virtual user's request, repeated by k6 for the whole test.
 export default function () {
-  const res = http.get(
-    'http://localhost:3000/api/v1/search/locations?q=Delhi'
-  );
+  const res = http.get('http://localhost:3000/api/v1/search/locations?q=Delhi');
   check(res, {
-    'status 200': r => r.status === 200,
-    'has suggestions': r => {
-      try { return r.json().data.length > 0; }
-      catch { return false; }
+    'status 200': (r) => r.status === 200,
+    'has suggestions': (r) => {
+      try {
+        return r.json().data.length > 0;
+      } catch {
+        return false;
+      }
     },
   });
 }

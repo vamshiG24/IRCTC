@@ -5,6 +5,8 @@ import { api, query } from '../lib/api';
 import { localDate, travelClasses } from '../lib/format';
 import { ErrorNotice } from './UI';
 
+// A station field with suggestions and keyboard support. It waits 260 ms after typing, so not
+// every letter sends a request.
 function LocationInput({ label, value, onChange, placeholder, icon: Icon }) {
   const id = useId();
   const [text, setText] = useState(value?.label || '');
@@ -13,12 +15,15 @@ function LocationInput({ label, value, onChange, placeholder, icon: Icon }) {
   const [status, setStatus] = useState('');
   const [active, setActive] = useState(-1);
   const box = useRef(null);
+  // Shows the chosen station's name, for example after "swap" is pressed.
   useEffect(() => {
     if (value?.label) setText(value.label);
   }, [value?.label]);
+  // Loads suggestions after a short pause in typing, and cancels the older request.
   useEffect(() => {
     if (!open) return;
     const controller = new AbortController();
+
     const timer = setTimeout(async () => {
       setStatus('Searching…');
       try {
@@ -26,6 +31,7 @@ function LocationInput({ label, value, onChange, placeholder, icon: Icon }) {
           `/search/locations?${query({ q: value ? value.code || '' : text, limit: 6 })}`,
           { signal: controller.signal, refresh: false },
         );
+
         if (!controller.signal.aborted) {
           setResults(result.data);
           setStatus(result.data.length ? '' : 'No matching stations. Try a station code.');
@@ -38,18 +44,24 @@ function LocationInput({ label, value, onChange, placeholder, icon: Icon }) {
         }
       }
     }, 260);
+
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
   }, [text, open, value?.value]);
+  // Listens for clicks outside the field.
   useEffect(() => {
+    // Closes the list when the user clicks somewhere else.
     const outside = (event) => {
       if (!box.current?.contains(event.target)) setOpen(false);
     };
+
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
   }, []);
+
+  // Fills the field with the chosen suggestion.
   function select(item) {
     onChange({
       value: item.value,
@@ -59,6 +71,7 @@ function LocationInput({ label, value, onChange, placeholder, icon: Icon }) {
     setOpen(false);
     setActive(-1);
   }
+
   return (
     <div className="location-field" ref={box}>
       <label htmlFor={id} className="field-label">
@@ -94,6 +107,7 @@ function LocationInput({ label, value, onChange, placeholder, icon: Icon }) {
                 ),
               );
             }
+
             if (event.key === 'Enter' && active >= 0 && results[active]) {
               event.preventDefault();
               select(results[active]);
@@ -144,36 +158,46 @@ function LocationInput({ label, value, onChange, placeholder, icon: Icon }) {
   );
 }
 
+// The train search form, used on the home page and above the results.
 export default function SearchForm({ initial = {}, compact = false }) {
   const navigate = useNavigate();
+
   const [from, setFrom] = useState(
     initial.from ? { value: initial.from, label: initial.fromLabel || initial.from } : null,
   );
   const [to, setTo] = useState(
     initial.to ? { value: initial.to, label: initial.toLabel || initial.to } : null,
   );
+
   const [date, setDate] = useState(initial.date || localDate(1));
   const [classCode, setClassCode] = useState(initial.classCode || '');
   const [error, setError] = useState('');
+
+  // Checks the form and opens the results. The search goes into the URL, so it can be shared or
+  // reloaded.
   function submit(event) {
     event.preventDefault();
     if (!from || !to) {
       setError('Choose both stations from the suggestions.');
       return;
     }
+
     if (from.value === to.value) {
       setError('Choose a different station for your destination.');
       return;
     }
+
     if (!date || date < localDate()) {
       setError('Choose today or a future travel date.');
       return;
     }
+
     setError('');
     navigate(
       `/trains?${query({ from: from.value, to: to.value, fromLabel: from.label, toLabel: to.label, date, classCode })}`,
     );
   }
+
   return (
     <section
       className={`search-panel ${compact ? 'search-compact' : ''}`}

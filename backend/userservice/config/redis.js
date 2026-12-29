@@ -24,13 +24,15 @@ redisClient.on('error', (error) => {
 
 let connectionPromise;
 
+// Connects once. Calls made at the same time share one attempt.
 async function connectRedis() {
   if (redisClient.isReady) {
     return redisClient;
   }
 
   if (!connectionPromise) {
-    connectionPromise = redisClient.connect()
+    connectionPromise = redisClient
+      .connect()
       .then(() => redisClient)
       .finally(() => {
         connectionPromise = undefined;
@@ -41,4 +43,3 @@ async function connectRedis() {
 }
 
 module.exports = { redisClient, connectRedis };
-

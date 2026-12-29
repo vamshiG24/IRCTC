@@ -11,17 +11,16 @@ export const options = {
   },
 };
 
+// One virtual user's request, repeated by k6 for the whole test.
 export default function () {
-  const response = http.get(
-    'http://localhost:3000/api/v1/search/locations?q=Delhi',
-    { timeout: '10s' },
-  );
+  const response = http.get('http://localhost:3000/api/v1/search/locations?q=Delhi', {
+    timeout: '10s',
+  });
 
   let hasSuggestions = false;
   try {
     const body = response.json();
-    hasSuggestions =
-      Array.isArray(body.data) && body.data.length > 0;
+    hasSuggestions = Array.isArray(body.data) && body.data.length > 0;
   } catch {}
 
   check(response, {

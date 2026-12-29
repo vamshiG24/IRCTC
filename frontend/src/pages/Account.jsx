@@ -21,6 +21,7 @@ import { useAuth } from '../context/AuthContext';
 import { Button, ErrorNotice, Loading, Modal } from '../components/UI';
 import { dateLabel } from '../lib/format';
 
+// Shows how long a session has left.
 function formatTtl(seconds) {
   if (!seconds || seconds <= 0) return 'Expiring soon';
   const days = Math.floor(seconds / 86400);
@@ -30,6 +31,7 @@ function formatTtl(seconds) {
   return `${Math.max(1, Math.floor(seconds / 60))}m remaining`;
 }
 
+// The account page: profile, password, devices and account deletion.
 export default function Account() {
   const { user, logout, setUser } = useAuth();
   const [busy, setBusy] = useState(false);
@@ -43,7 +45,12 @@ export default function Account() {
   const [profileNotice, setProfileNotice] = useState('');
 
   // Change password state
-  const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const [passwords, setPasswords] = useState({
+    currentPassword: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
+
   const [showPwd, setShowPwd] = useState(false);
   const [pwdBusy, setPwdBusy] = useState(false);
   const [pwdError, setPwdError] = useState('');
@@ -64,10 +71,12 @@ export default function Account() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
 
+  // Keeps the form in step when the saved profile changes.
   useEffect(() => {
     setProfile({ firstName: user.firstName, lastName: user.lastName });
   }, [user.firstName, user.lastName]);
 
+  // Loads the devices on which the user is signed in.
   const loadSessions = useCallback(async () => {
     setSessionsError('');
     try {
@@ -78,10 +87,12 @@ export default function Account() {
     }
   }, []);
 
+  // Loads the device list when the page opens.
   useEffect(() => {
     loadSessions();
   }, [loadSessions]);
 
+  // Signs out on this device.
   async function signOut() {
     setBusy(true);
     setError('');
@@ -95,6 +106,7 @@ export default function Account() {
     }
   }
 
+  // Saves the new name.
   async function saveProfile(event) {
     event.preventDefault();
     setProfileBusy(true);
@@ -105,6 +117,7 @@ export default function Account() {
         method: 'PATCH',
         body: { firstName: profile.firstName.trim(), lastName: profile.lastName.trim() },
       });
+
       setUser(result.user);
       setEditing(false);
       setProfileNotice('Your profile has been updated.');
@@ -115,6 +128,7 @@ export default function Account() {
     }
   }
 
+  // Changes the password.
   async function submitPassword(event) {
     event.preventDefault();
     setPwdError('');
@@ -123,6 +137,7 @@ export default function Account() {
       setPwdError('New password and confirmation do not match.');
       return;
     }
+
     setPwdBusy(true);
     try {
       await api('/users/me/password', {
@@ -139,6 +154,7 @@ export default function Account() {
     }
   }
 
+  // Signs out one device. If it is this one, the user goes to the login page.
   async function revokeSession(sessionId, isCurrent) {
     setSessionBusyId(sessionId);
     setSessionsError('');
@@ -149,6 +165,7 @@ export default function Account() {
         window.location.assign('/login');
         return;
       }
+
       await loadSessions();
     } catch (e) {
       setSessionsError(e.message);
@@ -157,6 +174,7 @@ export default function Account() {
     }
   }
 
+  // Signs out every device.
   async function signOutAll() {
     setLogoutAllBusy(true);
     setSessionsError('');
@@ -172,6 +190,7 @@ export default function Account() {
     }
   }
 
+  // Deletes the account. Google users type a confirmation, because they have no password.
   async function confirmDelete(event) {
     event.preventDefault();
     setDeleteBusy(true);
@@ -510,13 +529,19 @@ export default function Account() {
             </Link>
           </section>
 
-          <section className="panel account-section-card account-danger-zone" aria-labelledby="danger-title">
+          <section
+            className="panel account-section-card account-danger-zone"
+            aria-labelledby="danger-title"
+          >
             <div className="account-section-header">
               <div>
                 <h2 id="danger-title">
                   <Trash2 size={18} /> Delete account
                 </h2>
-                <p>Permanently remove your profile, cancel your upcoming bookings and sign out all devices. This cannot be undone.</p>
+                <p>
+                  Permanently remove your profile, cancel your upcoming bookings and sign out all
+                  devices. This cannot be undone.
+                </p>
               </div>
               <Button
                 type="button"

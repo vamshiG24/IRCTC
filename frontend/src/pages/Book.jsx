@@ -17,7 +17,11 @@ import { useAuth } from '../context/AuthContext';
 import { Button, EmptyState, ErrorNotice, Loading } from '../components/UI';
 import SeatMap from '../components/SeatMap';
 
+// An empty passenger. The key helps React keep each row's text when another row is removed.
 const newPassenger = () => ({ key: crypto.randomUUID(), name: '', age: '', gender: 'OTHER' });
+
+// The booking page: passengers, live seat map and price. The seat map reloads regularly, because
+// other people are booking too.
 export default function Book() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -33,6 +37,7 @@ export default function Book() {
   const [refresh, setRefresh] = useState(0);
   const submitted = useRef(false);
   const value = Object.fromEntries(params);
+
   const valid =
     value.scheduleId &&
     value.originDate &&
@@ -46,14 +51,19 @@ export default function Book() {
     toSequence: value.toSequence,
     classCode: value.classCode,
   });
+
+  // Loads the seat map now and keeps it up to date until the page is left.
   useEffect(() => {
     if (!valid) {
       setLoading(false);
       return;
     }
+
     const controller = new AbortController();
     setLoading(true);
     let pending = false;
+
+    // Loads the seat map. It skips a turn while the last request is still running.
     async function loadMap() {
       if (pending || submitted.current || controller.signal.aborted) return;
       pending = true;
@@ -63,6 +73,7 @@ export default function Book() {
           signal: controller.signal,
           refresh: false,
         });
+
         if (!controller.signal.aborted) {
           setInventory(result.data);
           setInventoryError('');
@@ -77,31 +88,41 @@ export default function Book() {
         }
       }
     }
+
     loadMap();
+
     const timer = setInterval(() => {
       if (document.visibilityState !== 'hidden') loadMap();
     }, 5000);
+
     return () => {
       clearInterval(timer);
       controller.abort();
     };
   }, [search, refresh, valid]);
+  // Removes a chosen seat when someone else has taken it.
   useEffect(() => {
     const available = new Set(
       inventory?.coaches?.flatMap((coach) =>
         coach.seats.filter((seat) => seat.selectable).map((seat) => seat.seatId),
       ) || [],
     );
+
     setSelectedSeatIds((ids) => ids.filter((id) => available.has(id)));
   }, [inventory]);
+  // Starts again when a different journey is opened.
   useEffect(() => {
     setSelectedSeatIds([]);
     setInventory(null);
   }, [search]);
   const seats = inventory?.classes.find((item) => item.classCode === value.classCode);
+
+  // Changes one field of one passenger.
   function change(key, field, data) {
     setPassengers((rows) => rows.map((row) => (row.key === key ? { ...row, [field]: data } : row)));
   }
+
+  // Checks the form and creates the booking. The server checks everything again.
   async function reserve(event) {
     event.preventDefault();
     if (submitted.current) return;
@@ -109,10 +130,12 @@ export default function Book() {
       setError('There aren’t enough seats for this group. Try another class or journey.');
       return;
     }
+
     if (selectedSeatIds.length !== passengers.length) {
       setError('Select one available seat for each traveller.');
       return;
     }
+
     const body = {
       runId: inventory.runId,
       fromSequence: Number(value.fromSequence),
@@ -125,6 +148,7 @@ export default function Book() {
         gender,
       })),
     };
+
     submitted.current = true;
     setBusy(true);
     setError('');
@@ -136,12 +160,15 @@ export default function Book() {
       const fingerprint = Array.from(new Uint8Array(digest), (b) =>
         b.toString(16).padStart(2, '0'),
       ).join('');
+
       const key = bookingRequestKey(sessionStorage, fingerprint);
+
       const result = await api('/bookings', {
         method: 'POST',
         body,
         headers: { 'Idempotency-Key': key },
       });
+
       sessionStorage.removeItem(`irctc:booking-request:${fingerprint}`);
       navigate(`/journeys/${result.data.id}`, { replace: true });
     } catch (e) {
@@ -155,7 +182,8 @@ export default function Book() {
       setBusy(false);
     }
   }
-  if (!valid)
+
+  if (!valid) {
     return (
       <main className="container page-main">
         <EmptyState
@@ -170,6 +198,8 @@ export default function Book() {
         </EmptyState>
       </main>
     );
+  }
+
   return (
     <main className="container page-main">
       <button className="back-link back-button" type="button" onClick={() => navigate(-1)}>
@@ -382,6 +412,8 @@ export default function Book() {
     </main>
   );
 }
+
+// A small envelope icon.
 function MailIcon() {
   return (
     <svg

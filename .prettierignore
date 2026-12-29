@@ -1,0 +1,10 @@
+node_modules
+dist
+package-lock.json
+skills-lock.json
+**/skills/**
+.agents
+.claude
+**/postman/**
+*.md
+*.yaml

@@ -45,9 +45,18 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     // Only certificate retrieval is stubbed. Google's SDK still checks the RSA
     // signature, audience, issuer, and expiry using the local test key pair.
     googleClient.getFederatedSignonCertsAsync = async () => {
-      if (certificateFailure) throw Object.assign(new Error('Simulated certificate network outage'), { code: 'ETIMEDOUT' });
-      return { certs: { 'gis-test-key': keyPair.publicKey.export({ type: 'spki', format: 'pem' }) }, format: 'PEM' };
+      if (certificateFailure) {
+        throw Object.assign(new Error('Simulated certificate network outage'), {
+          code: 'ETIMEDOUT',
+        });
+      }
+
+      return {
+        certs: { 'gis-test-key': keyPair.publicKey.export({ type: 'spki', format: 'pem' }) },
+        format: 'PEM',
+      };
     };
+
     const app = express();
     app.use(cors(corsOptions));
     app.use(express.json());
@@ -69,18 +78,27 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     baseUrl = `http://localhost:${server.address().port}/api/v1/auth`;
   });
 
-  beforeEach(() => { certificateFailure = false; });
+  beforeEach(() => {
+    certificateFailure = false;
+  });
 
   after(async () => {
     googleClient.getFederatedSignonCertsAsync = originalCertificates;
     if (server) await new Promise((resolve) => server.close(resolve));
-    const users = await prisma.user.findMany({ where: { email: { in: [...emails] } }, select: { id: true } });
+
+    const users = await prisma.user.findMany({
+      where: { email: { in: [...emails] } },
+      select: { id: true },
+    });
+
     if (emails.size) await prisma.user.deleteMany({ where: { email: { in: [...emails] } } });
+
     const keys = [
       ...[...challengeIds].map((id) => `userservice:google-challenge:${id}`),
       ...[...sessionIds].map((id) => `userservice:session:${id}`),
       ...users.map((user) => `userservice:profile:${user.id}`),
     ];
+
     if (redisClient.isReady && keys.length) await redisClient.del(keys);
     await prisma.$disconnect();
     if (redisClient.isOpen) redisClient.destroy();
@@ -89,9 +107,13 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
   function identity(extra = {}) {
     const profile = {
       sub: `test-google-${randomUUID()}`,
-      email: `gis-test-${randomUUID()}@gmail.com`, email_verified: true,
-      given_name: 'Google', family_name: 'Tester', ...extra,
+      email: `gis-test-${randomUUID()}@gmail.com`,
+      email_verified: true,
+      given_name: 'Google',
+      family_name: 'Tester',
+      ...extra,
     };
+
     emails.add(profile.email.toLowerCase());
     return profile;
   }
@@ -99,10 +121,17 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
   async function request(path, { method = 'POST', body, cookies = {}, headers = {} } = {}) {
     const response = await fetch(baseUrl + path, {
       method,
-      headers: { 'Content-Type': 'application/json', Cookie: Object.entries(cookies).map(([name, value]) => `${name}=${value}`).join('; '), ...headers },
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: Object.entries(cookies)
+          .map(([name, value]) => `${name}=${value}`)
+          .join('; '),
+        ...headers,
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(10000),
     });
+
     const rawCookies = response.headers.getSetCookie();
     const received = {};
     for (const line of rawCookies) {
@@ -115,7 +144,14 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
       const claims = jwt.decode(value);
       if (claims?.sid) sessionIds.add(claims.sid);
     }
-    return { status: response.status, body: await response.json(), cookies: received, rawCookies, headers: response.headers };
+
+    return {
+      status: response.status,
+      body: await response.json(),
+      cookies: received,
+      rawCookies,
+      headers: response.headers,
+    };
   }
 
   async function challenge() {
@@ -126,20 +162,39 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
 
   function credential(profile, state, extra = {}, privateKey = keyPair.privateKey) {
     const now = Math.floor(Date.now() / 1000);
-    return jwt.sign({
-      iss: 'https://accounts.google.com', aud: config.googleClientId,
-      iat: now, exp: now + 3600, ...profile, nonce: state.body.nonce, ...extra,
-    }, privateKey, { algorithm: 'RS256', keyid: 'gis-test-key' });
+    return jwt.sign(
+      {
+        iss: 'https://accounts.google.com',
+        aud: config.googleClientId,
+        iat: now,
+        exp: now + 3600,
+        ...profile,
+        nonce: state.body.nonce,
+        ...extra,
+      },
+      privateKey,
+      { algorithm: 'RS256', keyid: 'gis-test-key' },
+    );
   }
 
   async function signIn(profile, state, extraBody = {}) {
-    return request('/google', { cookies: state.cookies, body: { credential: credential(profile, state), ...extraBody } });
+    return request('/google', {
+      cookies: state.cookies,
+      body: { credential: credential(profile, state), ...extraBody },
+    });
   }
 
   async function passwordAccount(profile, extra = {}) {
-    return prisma.user.create({ data: {
-      email: profile.email, firstName: 'Existing', lastName: 'Account', passwordHash, isEmailVerified: true, ...extra,
-    } });
+    return prisma.user.create({
+      data: {
+        email: profile.email,
+        firstName: 'Existing',
+        lastName: 'Account',
+        passwordHash,
+        isEmailVerified: true,
+        ...extra,
+      },
+    });
   }
 
   async function passwordLogin(profile) {
@@ -157,14 +212,24 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     assert.match(state.rawCookies[0], /SameSite=Lax/);
     assert.match(state.rawCookies[0], /Path=\/api\/v1\/auth\/google/);
     assert.equal(state.headers.get('cache-control'), 'no-store');
-    const ttl = await redisClient.ttl(`userservice:google-challenge:${state.cookies.googleAuthChallenge}`);
+
+    const ttl = await redisClient.ttl(
+      `userservice:google-challenge:${state.cookies.googleAuthChallenge}`,
+    );
+
     assert.ok(ttl > 0 && ttl <= 300);
   });
 
   it('creates a verified Google-only user and reuses cookie sessions, refresh, and logout', async () => {
     const profile = identity();
     const state = await challenge();
-    const response = await signIn(profile, state, { googleId: 'forged-id', passwordHash: 'forged-hash', isEmailVerified: false });
+
+    const response = await signIn(profile, state, {
+      googleId: 'forged-id',
+      passwordHash: 'forged-hash',
+      isEmailVerified: false,
+    });
+
     assert.equal(response.status, 201);
     assert.equal(response.body.user.email, profile.email);
     assert.equal(response.body.user.isEmailVerified, true);
@@ -177,7 +242,10 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     assert.equal(events.length, 1);
     assert.equal(events[0].payload.type, 'user.welcome.requested');
     assert.ok(response.cookies.accessToken && response.cookies.refreshToken);
-    assert.deepEqual(JSON.parse(await redisClient.get(`userservice:profile:${stored.id}`)), response.body.user);
+    assert.deepEqual(
+      JSON.parse(await redisClient.get(`userservice:profile:${stored.id}`)),
+      response.body.user,
+    );
     const profileTtl = await redisClient.ttl(`userservice:profile:${stored.id}`);
     assert.ok(profileTtl > 43190 && profileTtl <= 43200);
     assert.equal((await request('/me', { method: 'GET', cookies: response.cookies })).status, 200);
@@ -196,22 +264,44 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     assert.equal(second.body.user.id, first.body.user.id);
     assert.equal(second.body.user.email, first.body.user.email);
     assert.equal(await prisma.user.count({ where: { googleId: profile.sub } }), 1);
-    assert.equal(await prisma.notificationOutbox.count({ where: { userId: first.body.user.id } }), 1);
+    assert.equal(
+      await prisma.notificationOutbox.count({ where: { userId: first.body.user.id } }),
+      1,
+    );
   });
 
   it('rejects forged signatures, wrong audiences, wrong issuers, and expired ID tokens', async () => {
     const profile = identity();
     for (const variant of ['signature', 'audience', 'issuer', 'expiry']) {
       const state = await challenge();
-      const overrides = variant === 'audience' ? { aud: 'another-client' }
-        : variant === 'issuer' ? { iss: 'https://attacker.example' }
-          : variant === 'expiry' ? { iat: Math.floor(Date.now() / 1000) - 7200, exp: Math.floor(Date.now() / 1000) - 3600 } : {};
-      const token = credential(profile, state, overrides, variant === 'signature' ? otherKeyPair.privateKey : keyPair.privateKey);
-      const response = await request('/google', { cookies: state.cookies, body: { credential: token } });
+
+      const overrides =
+        variant === 'audience'
+          ? { aud: 'another-client' }
+          : variant === 'issuer'
+            ? { iss: 'https://attacker.example' }
+            : variant === 'expiry'
+              ? {
+                  iat: Math.floor(Date.now() / 1000) - 7200,
+                  exp: Math.floor(Date.now() / 1000) - 3600,
+                }
+              : {};
+      const token = credential(
+        profile,
+        state,
+        overrides,
+        variant === 'signature' ? otherKeyPair.privateKey : keyPair.privateKey,
+      );
+      const response = await request('/google', {
+        cookies: state.cookies,
+        body: { credential: token },
+      });
+
       assert.equal(response.status, 401, variant);
       assert.equal(response.cookies.accessToken, undefined);
       assert.equal(JSON.stringify(response.body).includes(token), false);
     }
+
     assert.equal(await prisma.user.count({ where: { email: profile.email } }), 0);
   });
 
@@ -221,7 +311,10 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     const token = credential(profile, state);
     assert.equal((await request('/google', { body: { credential: token } })).status, 401);
     const another = await challenge();
-    assert.equal((await request('/google', { cookies: another.cookies, body: { credential: token } })).status, 401);
+    assert.equal(
+      (await request('/google', { cookies: another.cookies, body: { credential: token } })).status,
+      401,
+    );
   });
 
   it('consumes a successful challenge once and rejects replay or expired state', async () => {
@@ -230,7 +323,10 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     assert.equal((await signIn(profile, state)).status, 201);
     assert.equal((await signIn(profile, state)).status, 401);
     const expired = await challenge();
-    await redisClient.expire(`userservice:google-challenge:${expired.cookies.googleAuthChallenge}`, 0);
+    await redisClient.expire(
+      `userservice:google-challenge:${expired.cookies.googleAuthChallenge}`,
+      0,
+    );
     assert.equal((await signIn(profile, expired)).status, 401);
   });
 
@@ -253,7 +349,17 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
   it('matches a verified email/password account during Google sign-in and preserves its profile and password', async () => {
     const profile = identity();
     const existing = await passwordAccount(profile);
-    const response = await signIn({ ...profile, email: profile.email.toUpperCase(), given_name: undefined, family_name: undefined }, await challenge());
+
+    const response = await signIn(
+      {
+        ...profile,
+        email: profile.email.toUpperCase(),
+        given_name: undefined,
+        family_name: undefined,
+      },
+      await challenge(),
+    );
+
     assert.equal(response.status, 200);
     assert.equal(response.body.user.id, existing.id);
     assert.equal(response.body.user.firstName, existing.firstName);
@@ -266,18 +372,28 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     assert.equal(await prisma.notificationOutbox.count({ where: { userId: existing.id } }), 0);
     assert.equal(await prisma.user.count({ where: { email: profile.email } }), 1);
     assert.ok(response.cookies.accessToken && response.cookies.refreshToken);
-    assert.equal((await request('/me', { method: 'GET', cookies: response.cookies })).body.user.id, existing.id);
+    assert.equal(
+      (await request('/me', { method: 'GET', cookies: response.cookies })).body.user.id,
+      existing.id,
+    );
     assert.equal((await passwordLogin(profile)).status, 200);
     assert.equal((await signIn(profile, await challenge())).body.user.id, existing.id);
   });
 
   it('matches a verified Workspace account during sign-in', async () => {
-    const profile = identity({ email: `gis-test-${randomUUID()}@workspace.example`, hd: 'workspace.example' });
+    const profile = identity({
+      email: `gis-test-${randomUUID()}@workspace.example`,
+      hd: 'workspace.example',
+    });
+
     const existing = await passwordAccount(profile);
     const response = await signIn(profile, await challenge());
     assert.equal(response.status, 200);
     assert.equal(response.body.user.id, existing.id);
-    assert.equal((await prisma.user.findUnique({ where: { id: existing.id } })).googleId, profile.sub);
+    assert.equal(
+      (await prisma.user.findUnique({ where: { id: existing.id } })).googleId,
+      profile.sub,
+    );
   });
 
   it('handles simultaneous Google sign-ins for an existing password account', async () => {
@@ -285,7 +401,10 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     const existing = await passwordAccount(profile);
     const states = await Promise.all([challenge(), challenge()]);
     const responses = await Promise.all(states.map((state) => signIn(profile, state)));
-    assert.deepEqual(responses.map((response) => response.status), [200, 200]);
+    assert.deepEqual(
+      responses.map((response) => response.status),
+      [200, 200],
+    );
     assert.ok(responses.every((response) => response.body.user.id === existing.id));
     const stored = await prisma.user.findUnique({ where: { id: existing.id } });
     assert.equal(stored.googleId, profile.sub);
@@ -293,7 +412,10 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
   });
 
   it('removes the separate linking routes', async () => {
-    for (const [path, method] of [['/google/link/challenge', 'GET'], ['/google/link', 'POST']]) {
+    for (const [path, method] of [
+      ['/google/link/challenge', 'GET'],
+      ['/google/link', 'POST'],
+    ]) {
       const response = await fetch(`${baseUrl}/routing${path}`, { method });
       assert.equal(response.status, 404);
       await response.text();
@@ -307,7 +429,10 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     const response = await signIn(profile, await challenge());
     assert.equal(response.status, 409);
     assert.equal(response.cookies.accessToken, undefined);
-    assert.equal((await prisma.user.findUnique({ where: { id: existing.id } })).googleId, originalGoogleId);
+    assert.equal(
+      (await prisma.user.findUnique({ where: { id: existing.id } })).googleId,
+      originalGoogleId,
+    );
   });
 
   it('allows only one Google identity to win simultaneous matching-email sign-ins', async () => {
@@ -356,18 +481,33 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     let existing;
     prisma.user.create = async (args) => {
       if (args.data.googleId === profile.sub) {
-        existing = await originalCreate.call(prisma.user, { data: {
-          email: profile.email, firstName: 'Concurrent', lastName: 'Signup', passwordHash, isEmailVerified: true,
-        } });
+        existing = await originalCreate.call(prisma.user, {
+          data: {
+            email: profile.email,
+            firstName: 'Concurrent',
+            lastName: 'Signup',
+            passwordHash,
+            isEmailVerified: true,
+          },
+        });
       }
+
       return originalCreate.call(prisma.user, args);
     };
+
     let response;
-    try { response = await signIn(profile, await challenge()); }
-    finally { prisma.user.create = originalCreate; }
+    try {
+      response = await signIn(profile, await challenge());
+    } finally {
+      prisma.user.create = originalCreate;
+    }
+
     assert.equal(response.status, 200);
     assert.equal(response.body.user.id, existing.id);
-    assert.equal((await prisma.user.findUnique({ where: { id: existing.id } })).googleId, profile.sub);
+    assert.equal(
+      (await prisma.user.findUnique({ where: { id: existing.id } })).googleId,
+      profile.sub,
+    );
   });
 
   it('rejects the create race if the email was bound to another Google identity', async () => {
@@ -376,19 +516,34 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     const otherGoogleId = `test-google-${randomUUID()}`;
     prisma.user.create = async (args) => {
       if (args.data.googleId === profile.sub) {
-        await originalCreate.call(prisma.user, { data: {
-          email: profile.email, firstName: 'Concurrent', lastName: 'Signup', passwordHash,
-          isEmailVerified: true, googleId: otherGoogleId,
-        } });
+        await originalCreate.call(prisma.user, {
+          data: {
+            email: profile.email,
+            firstName: 'Concurrent',
+            lastName: 'Signup',
+            passwordHash,
+            isEmailVerified: true,
+            googleId: otherGoogleId,
+          },
+        });
       }
+
       return originalCreate.call(prisma.user, args);
     };
+
     let response;
-    try { response = await signIn(profile, await challenge()); }
-    finally { prisma.user.create = originalCreate; }
+    try {
+      response = await signIn(profile, await challenge());
+    } finally {
+      prisma.user.create = originalCreate;
+    }
+
     assert.equal(response.status, 409);
     assert.equal(response.cookies.accessToken, undefined);
-    assert.equal((await prisma.user.findUnique({ where: { email: profile.email } })).googleId, otherGoogleId);
+    assert.equal(
+      (await prisma.user.findUnique({ where: { email: profile.email } })).googleId,
+      otherGoogleId,
+    );
   });
 
   it('requires verified email and additional proof for non-Google-hosted new emails', async () => {
@@ -396,7 +551,12 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     assert.equal((await signIn(unverified, await challenge())).status, 401);
     const external = identity({ email: `gis-test-${randomUUID()}@example.com` });
     assert.equal((await signIn(external, await challenge())).status, 403);
-    const workspace = identity({ email: `gis-test-${randomUUID()}@workspace.example`, hd: 'workspace.example' });
+
+    const workspace = identity({
+      email: `gis-test-${randomUUID()}@workspace.example`,
+      hd: 'workspace.example',
+    });
+
     assert.equal((await signIn(workspace, await challenge())).status, 201);
   });
 
@@ -406,7 +566,12 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
     const response = await signIn(profile, state);
     assert.equal(response.status, 422);
     assert.equal(await prisma.user.count({ where: { email: profile.email } }), 0);
-    const completed = await signIn(profile, state, { firstName: '  Local  ', lastName: '  Profile  ' });
+
+    const completed = await signIn(profile, state, {
+      firstName: '  Local  ',
+      lastName: '  Profile  ',
+    });
+
     assert.equal(completed.status, 201);
     assert.equal(completed.body.user.firstName, 'Local');
     assert.equal(completed.body.user.lastName, 'Profile');
@@ -415,10 +580,13 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
   it('rejects cross-origin credential submissions', async () => {
     const profile = identity();
     const state = await challenge();
+
     const response = await request('/google', {
-      cookies: state.cookies, headers: { Origin: 'https://untrusted.example' },
+      cookies: state.cookies,
+      headers: { Origin: 'https://untrusted.example' },
       body: { credential: credential(profile, state) },
     });
+
     assert.equal(response.status, 403);
     assert.equal(await prisma.user.count({ where: { email: profile.email } }), 0);
   });
@@ -432,14 +600,22 @@ describe('Google Identity Services with real JWT verification', { timeout: 60000
 
   it('validates input and configuration without accepting client identity fields', async () => {
     const state = await challenge();
-    for (const body of [{}, { credential: 123 }, { credential: 'x'.repeat(16385) }, { googleId: 'untrusted', email: 'untrusted@gmail.com' }]) {
+    for (const body of [
+      {},
+      { credential: 123 },
+      { credential: 'x'.repeat(16385) },
+      { googleId: 'untrusted', email: 'untrusted@gmail.com' },
+    ]) {
       assert.equal((await request('/google', { cookies: state.cookies, body })).status, 400);
     }
+
     const originalId = config.googleClientId;
     try {
       config.googleClientId = '';
       assert.equal((await request('/google/challenge', { method: 'GET' })).status, 503);
-    } finally { config.googleClientId = originalId; }
+    } finally {
+      config.googleClientId = originalId;
+    }
   });
 
   it('returns a safe service error when verification certificates are unavailable', async () => {

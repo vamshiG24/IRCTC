@@ -8,8 +8,10 @@ const ids = { user: randomUUID(), schedule: randomUUID(), run: randomUUID(), tra
 const date = new Date();
 date.setDate(date.getDate() + 2);
 const originDate = date.toISOString().slice(0, 10);
-const departure = originDate + 'T10:00:00+05:30',
-  arrival = originDate + 'T14:00:00+05:30';
+
+const departure = originDate + 'T10:00:00+05:30';
+const arrival = originDate + 'T14:00:00+05:30';
+
 const user = {
   id: ids.user,
   firstName: 'Alex',
@@ -41,20 +43,22 @@ const stations = [
     state: 'Rajasthan',
   },
 ];
-const bookings = new Map(),
-  keys = new Map(),
-  catalog = {
-    stations: stations.map(({ type, value, label, ...row }) => ({ ...row, isActive: true })),
-    trains: [
-      { id: ids.train, name: 'Desert Demo Express', trainNumber: '12985', status: 'ACTIVE' },
-    ],
-    routes: [],
-    'coach-types': [],
-    compositions: [],
-    schedules: [],
-  };
+
+const bookings = new Map();
+const keys = new Map();
+
+const catalog = {
+  stations: stations.map(({ type, value, label, ...row }) => ({ ...row, isActive: true })),
+  trains: [{ id: ids.train, name: 'Desert Demo Express', trainNumber: '12985', status: 'ACTIVE' }],
+  routes: [],
+  'coach-types': [],
+  compositions: [],
+  schedules: [],
+};
+
 let loggedIn = false;
 let activeUser = user;
+
 const mapSeats = ['SL', '3A'].flatMap((classCode) =>
   Array.from({ length: classCode === 'SL' ? 11 : 7 }, (_, index) => ({
     seatId: randomUUID(),
@@ -72,6 +76,7 @@ const mapSeats = ['SL', '3A'].flatMap((classCode) =>
             : 'AVAILABLE',
   })),
 );
+
 function currentSeats(classCode) {
   return mapSeats
     .filter((seat) => seat.classCode === classCode)
@@ -87,6 +92,7 @@ function currentSeats(classCode) {
           ? 'BOOKED'
           : 'LOCKED'
         : seat.initialStatus;
+
       return {
         ...seat,
         status,
@@ -96,6 +102,7 @@ function currentSeats(classCode) {
       };
     });
 }
+
 function send(res, status, data) {
   res.writeHead(status, {
     'Content-Type': 'application/json',
@@ -104,9 +111,11 @@ function send(res, status, data) {
   });
   res.end(JSON.stringify(data));
 }
+
 function error(res, status, message) {
   send(res, status, { error: { message } });
 }
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   let body = {};
@@ -117,41 +126,60 @@ const server = http.createServer(async (req, res) => {
   } catch {
     return error(res, 400, 'Invalid test request');
   }
+
   const path = url.pathname.replace('/api/v1', '');
   if (path.startsWith('/auth/admin/signup')) {
-    if (body.inviteCode !== 'Browser-test-admin-invite-code-123456789')
+    if (body.inviteCode !== 'Browser-test-admin-invite-code-123456789') {
       return error(res, 403, 'A valid admin invite code is required');
+    }
+
     if (path === '/auth/admin/signup/otp') return send(res, 202, { expiresIn: 300 });
-    if (path === '/auth/admin/signup')
+    if (path === '/auth/admin/signup') {
       return body.otp === '123456'
         ? send(res, 201, { user: { ...user, email: body.email } })
         : error(res, 400, 'Verification code is invalid or expired');
+    }
   }
-  if (path === '/auth/me')
+
+  if (path === '/auth/me') {
     return loggedIn ? send(res, 200, { user: activeUser }) : error(res, 401, 'Please sign in');
-  if (path === '/auth/refresh')
+  }
+
+  if (path === '/auth/refresh') {
     return loggedIn ? send(res, 200, {}) : error(res, 401, 'Please sign in');
-  if (path === '/auth/google/challenge')
+  }
+
+  if (path === '/auth/google/challenge') {
     return error(res, 503, 'Google is disabled in UI fixtures');
-  if (path === '/auth/signup/otp')
+  }
+
+  if (path === '/auth/signup/otp') {
     return send(res, 202, { message: 'Fixture code is 123456', expiresIn: 300 });
-  if (path === '/auth/signup')
+  }
+
+  if (path === '/auth/signup') {
     return body.otp === '123456'
       ? send(res, 201, { user })
       : error(res, 400, 'Invalid verification code');
+  }
+
   if (path === '/auth/login') {
-    if (body.password !== 'BrowserTestPassword123!')
+    if (body.password !== 'BrowserTestPassword123!') {
       return error(res, 401, 'Invalid email or password');
+    }
+
     loggedIn = true;
     activeUser =
       body.email === 'traveller@example.test' ? { ...user, email: body.email, role: 'USER' } : user;
     return send(res, 200, { user: activeUser });
   }
+
   if (path === '/auth/logout') {
     loggedIn = false;
     return send(res, 200, {});
   }
-  if (path === '/search/locations')
+
+  if (path === '/search/locations') {
     return send(res, 200, {
       data: stations.filter((s) =>
         JSON.stringify(s)
@@ -159,7 +187,9 @@ const server = http.createServer(async (req, res) => {
           .includes((url.searchParams.get('q') || '').toLowerCase()),
       ),
     });
-  if (path === '/search/trains')
+  }
+
+  if (path === '/search/trains') {
     return send(res, 200, {
       data:
         url.searchParams.get('from') === 'NDLS' && url.searchParams.get('to') === 'JP'
@@ -199,7 +229,9 @@ const server = http.createServer(async (req, res) => {
           : [],
       pagination: { page: 1, limit: 10, total: 1 },
     });
-  if (path === '/inventory/availability' || path === '/inventory/seat-map')
+  }
+
+  if (path === '/inventory/availability' || path === '/inventory/seat-map') {
     return send(res, 200, {
       data: {
         runId: ids.run,
@@ -229,11 +261,14 @@ const server = http.createServer(async (req, res) => {
         ],
       },
     });
+  }
+
   if (!loggedIn) return error(res, 401, 'Please sign in');
   if (path === '/bookings/fares') {
     if (req.method === 'POST') return send(res, 201, { data: { ...body, id: randomUUID() } });
     return send(res, 200, { data: [] });
   }
+
   if (path.startsWith('/admin/')) {
     const [, , resource, id, action] = path.split('/');
     const rows = catalog[resource];
@@ -243,28 +278,37 @@ const server = http.createServer(async (req, res) => {
       rows.push(row);
       return send(res, 201, { data: row });
     }
+
     if (id) {
       const row = rows.find((r) => r.id === id);
       return row ? send(res, 200, { data: row }) : error(res, 404, 'Not found');
     }
+
     return send(res, 200, { data: rows, pagination: { page: 1, limit: 15, total: rows.length } });
   }
+
   if (path === '/bookings' && req.method === 'POST') {
     const key = req.headers['idempotency-key'];
     if (!key) return error(res, 400, 'Missing request key');
-    if (keys.has(key))
+    if (keys.has(key)) {
       return send(res, 200, { data: bookings.get(keys.get(key)), meta: { replayed: true } });
+    }
+
     const chosen = (body.requestedSeatIds || []).map((id) =>
       currentSeats(body.classCode).find((seat) => seat.seatId === id),
     );
+
     if (
       chosen.length !== body.passengers.length ||
       new Set(body.requestedSeatIds).size !== chosen.length ||
       chosen.some((seat) => !seat?.selectable)
-    )
+    ) {
       return error(res, 409, 'Selected seats are no longer available. Refresh and choose again.');
-    const id = randomUUID(),
-      amount = 30000 * body.passengers.length;
+    }
+
+    const id = randomUUID();
+    const amount = 30000 * body.passengers.length;
+
     const booking = {
       ...body,
       id,
@@ -294,12 +338,16 @@ const server = http.createServer(async (req, res) => {
       })),
       polls: 0,
     };
+
     bookings.set(id, booking);
     keys.set(key, id);
     return send(res, 202, { data: booking, meta: { replayed: false } });
   }
-  if (path === '/bookings')
+
+  if (path === '/bookings') {
     return send(res, 200, { data: [...bookings.values()], pagination: { page: 1, limit: 10 } });
+  }
+
   if (path.startsWith('/payments/bookings/')) {
     const [, , , id, action] = path.split('/');
     const row = bookings.get(id);
@@ -310,6 +358,7 @@ const server = http.createServer(async (req, res) => {
       row.polls = 0;
       return send(res, 200, { simulated: true, mode: 'MOCK' });
     }
+
     return send(res, 200, {
       data: {
         bookingId: id,
@@ -320,6 +369,7 @@ const server = http.createServer(async (req, res) => {
       },
     });
   }
+
   if (path.startsWith('/bookings/')) {
     const [, , id, action] = path.split('/');
     const row = bookings.get(id);
@@ -332,13 +382,17 @@ const server = http.createServer(async (req, res) => {
       row.revision++;
       return send(res, 202, { data: row });
     }
-    if (action === 'ticket')
+
+    if (action === 'ticket') {
       return row.state === 'CONFIRMED'
         ? send(res, 200, { demo: true, data: row })
         : error(res, 409, 'Not confirmed');
+    }
+
     row.polls++;
-    if (row.state === 'RESERVING') row.state = 'AWAITING_PAYMENT';
-    else if (row.state === 'CONFIRMING' && row.polls >= 2) {
+    if (row.state === 'RESERVING') {
+      row.state = 'AWAITING_PAYMENT';
+    } else if (row.state === 'CONFIRMING' && row.polls >= 2) {
       row.state = 'CONFIRMED';
       row.pnr = '1000000001';
       row.revision++;
@@ -350,11 +404,15 @@ const server = http.createServer(async (req, res) => {
       row.paymentState = 'REFUNDED';
       row.revision++;
     }
+
     return send(res, 200, { data: row });
   }
+
   error(res, 404, 'Fixture endpoint not found');
 });
+
 await new Promise((resolve) => server.listen(5200, '127.0.0.1', resolve));
+
 const vite = await createViteServer({
   server: {
     host: '127.0.0.1',
@@ -363,12 +421,14 @@ const vite = await createViteServer({
     proxy: { '/api': { target: 'http://127.0.0.1:5200' } },
   },
 });
+
 await vite.listen();
 console.log(
   'Disposable UI fixture: http://localhost:5174 · password BrowserTestPassword123! · OTP 123456',
 );
-for (const signal of ['SIGINT', 'SIGTERM'])
+for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, async () => {
     await vite.close();
     server.close();
   });
+}

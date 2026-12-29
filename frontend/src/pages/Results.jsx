@@ -16,6 +16,7 @@ import { Button, EmptyState, ErrorNotice, Loading } from '../components/UI';
 import { api, query } from '../lib/api';
 import { dateLabel, duration, timeLabel, travelClasses } from '../lib/format';
 
+// The search results. The search comes from the URL; sorting happens in the browser.
 export default function Results() {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -26,6 +27,7 @@ export default function Results() {
   const [sort, setSort] = useState('departure');
   const [departure, setDeparture] = useState('all');
   const values = Object.fromEntries(params);
+
   const request = query({
     from: values.from,
     to: values.to,
@@ -35,7 +37,9 @@ export default function Results() {
     limit: 10,
     journeyPage: values.journeyPage || 1,
   });
+
   const complete = values.from && values.to && values.date;
+  // Searches again when the URL changes, and cancels the previous search.
   useEffect(() => {
     if (!complete) return;
     const controller = new AbortController();
@@ -54,6 +58,8 @@ export default function Results() {
       });
     return () => controller.abort();
   }, [request, refresh, complete]);
+
+  // Filters by departure time and sorts, without asking the server again.
   const journeys = useMemo(() => {
     const rows = (response?.data || []).flatMap((train) =>
       train.journeys.map((journey) => ({ ...train, journey })),
@@ -69,12 +75,15 @@ export default function Results() {
             : hour >= 18)
       );
     });
+
     return filtered.sort((a, b) =>
       sort === 'duration'
         ? a.journey.durationMinutes - b.journey.durationMinutes
         : Date.parse(a.journey.from.departure) - Date.parse(b.journey.from.departure),
     );
   }, [response, departure, sort]);
+
+  // Opens the booking page for a train and class.
   function choose(train, journey, classCode) {
     navigate(
       `/book?${query({
@@ -89,12 +98,15 @@ export default function Results() {
       })}`,
     );
   }
+
+  // Opens another page of results.
   function page(value) {
     const next = new URLSearchParams(params);
     next.set('page', value);
     next.delete('journeyPage');
     setParams(next);
   }
+
   return (
     <main className="container page-main">
       <div className="page-title">
@@ -268,9 +280,11 @@ export default function Results() {
                     }))
                   ).map((item) => {
                     const available = item.status === 'CACHED' && item.available != null;
+
                     const closed =
                       ['CANCELLED', 'DEPARTED', 'CLOSED'].includes(item.status) ||
                       (available && item.available === 0);
+
                     return (
                       <button
                         key={item.classCode}

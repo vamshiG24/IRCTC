@@ -1,60 +1,337 @@
-const {z}=require('zod');const {Prisma}=require('@prisma/client');const {createHash}=require('node:crypto');const {catalogLock}=require('./catalog');const {recordAvailability}=require('./outbox');const {fail}=require('./availability');
-const input=z.object({userId:z.uuid(),runId:z.uuid(),fromSequence:z.number().int().min(1).max(199),toSequence:z.number().int().min(2).max(200),classCode:z.enum(['SL','3A','2A','1A','CC','2S','EC','3E']),quantity:z.number().int().min(1).max(6),deadlineAt:z.iso.datetime({offset:true}),requestedSeatIds:z.array(z.uuid().transform(id=>id.toLowerCase())).min(1).max(6).optional()}).strict().refine(value=>value.toSequence>value.fromSequence).refine(value=>!value.requestedSeatIds||(value.requestedSeatIds.length===value.quantity&&new Set(value.requestedSeatIds).size===value.quantity),'Select one distinct seat per passenger');
-const owner=z.object({userId:z.uuid()}).strict();
-function createHoldService({prisma,holdSeconds=300,now=()=>new Date()}){
- const view=hold=>({holdId:hold.bookingId,status:hold.status,expiresAt:hold.expiresAt,snapshot:hold.snapshot});
- async function lock(db,id){await catalogLock(db);await db.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${id},0))`;}
- async function runLock(db,id){await db.$queryRaw`SELECT id FROM train_runs WHERE id=${id}::uuid FOR UPDATE`;return db.trainRun.findUnique({where:{id}});}
- async function expireRun(db,runId){
-  const due=await db.seatAllocation.findMany({where:{runId,status:'HELD',expiresAt:{lte:now()}},select:{bookingId:true}});if(!due.length)return false;
-  await db.seatAllocation.updateMany({where:{runId,status:'HELD',expiresAt:{lte:now()}},data:{status:'EXPIRED'}});
-  await db.inventoryHold.updateMany({where:{bookingId:{in:due.map(row=>row.bookingId).filter(Boolean)},status:'HELD'},data:{status:'EXPIRED'}});return true;
- }
- async function changed(db,runId,reason){const run=await db.trainRun.update({where:{id:runId},data:{revision:{increment:1}}});await recordAvailability(db,run,reason,now());}
- async function create(id,body){z.uuid().parse(id);const value=input.parse(body);const hash=createHash('sha256').update(JSON.stringify(value)).digest('hex');
-  return prisma.$transaction(async db=>{
-   await lock(db,id);const known=await db.inventoryHold.findUnique({where:{bookingId:id}});
-   if(known){if(known.userId!==value.userId||(known.requestHash&&known.requestHash!==hash))throw fail('Hold request identity conflict',409);return view(known);}
-   const run=await runLock(db,value.runId);if(!run)throw fail('Train run not found',404);
-   const stops=await db.runStop.findMany({where:{runId:run.id,sequence:{in:[value.fromSequence,value.toSequence]}},orderBy:{sequence:'asc'}});
-   if(stops.length!==2||!stops[0].departureAt||!stops[1].arrivalAt)throw fail('Invalid journey segment',400);
-   if(await db.inventoryJob.findUnique({where:{scheduleId_originDate:{scheduleId:run.scheduleId,originDate:run.originDate}}}))throw fail('Inventory update pending',503);
-   const expiresAt=new Date(Math.min(+now()+holdSeconds*1000,Date.parse(value.deadlineAt),+stops[0].departureAt));
-   const expired=await expireRun(db,run.id);
-   let seats=[];
-   const seatFilter=value.requestedSeatIds?Prisma.sql`AND s.id IN (${Prisma.join(value.requestedSeatIds.map(id=>Prisma.sql`${id}::uuid`))})`:Prisma.empty;
-   if(run.status==='OPEN'&&expiresAt>now())seats=await db.$queryRaw`SELECT s.id,s.coach_code,s.seat_number,s.seat_type FROM seat_inventory s JOIN run_coaches c ON c.run_id=s.run_id AND c.coach_code=s.coach_code
-    WHERE s.run_id=${run.id}::uuid AND s.is_bookable AND c.class_code=${value.classCode} ${seatFilter} AND NOT EXISTS(SELECT 1 FROM seat_allocations a WHERE a.seat_id=s.id AND a.status IN ('HELD','BOOKED') AND a.from_sequence<${value.toSequence} AND a.to_sequence>${value.fromSequence})
-    ORDER BY c.position,s.seat_number,s.id LIMIT ${value.quantity} FOR UPDATE OF s SKIP LOCKED`;
-   if(seats.length!==value.quantity){
-    const rejected=await db.inventoryHold.create({data:{bookingId:id,userId:value.userId,runId:run.id,requestHash:hash,status:'REJECTED',snapshot:{reason:run.status!=='OPEN'?'RUN_UNAVAILABLE':expiresAt<=now()?'HOLD_DEADLINE':value.requestedSeatIds?'SELECTED_SEATS_UNAVAILABLE':'SEATS_UNAVAILABLE'}}});if(expired)await changed(db,run.id,'HOLDS_EXPIRED');return view(rejected);
-   }
-   if(value.requestedSeatIds){const byId=new Map(seats.map(seat=>[seat.id,seat]));seats=value.requestedSeatIds.map(id=>byId.get(id));}
-   const snapshot={runId:run.id,scheduleId:run.scheduleId,originDate:run.originDate.toISOString().slice(0,10),trainNumber:run.trainNumber,classCode:value.classCode,fromSequence:value.fromSequence,toSequence:value.toSequence,boardingAt:stops[0].departureAt.toISOString(),arrivalAt:stops[1].arrivalAt.toISOString(),fromCode:stops[0].code,toCode:stops[1].code,distanceMeters:stops[1].distanceMeters-stops[0].distanceMeters,seats:seats.map((seat,index)=>({seatId:seat.id,coachCode:seat.coach_code,seatNumber:seat.seat_number,seatType:seat.seat_type,passengerIndex:index}))};
-   const hold=await db.inventoryHold.create({data:{bookingId:id,userId:value.userId,runId:run.id,requestHash:hash,status:'HELD',expiresAt,snapshot}});
-   await db.seatAllocation.createMany({data:seats.map(seat=>({runId:run.id,seatId:seat.id,fromSequence:value.fromSequence,toSequence:value.toSequence,userId:value.userId,bookingId:id,status:'HELD',expiresAt}))});await changed(db,run.id,'SEATS_HELD');return view(hold);
-  },{timeout:30000,maxWait:10000});
- }
- async function operate(id,body,action){z.uuid().parse(id);const {userId}=owner.parse(body);
-  return prisma.$transaction(async db=>{
-   await lock(db,id);let hold=await db.inventoryHold.findUnique({where:{bookingId:id}});
-   if(!hold){if(action==='release')return view(await db.inventoryHold.create({data:{bookingId:id,userId,status:'RELEASED'}}));throw fail('Hold not found',404);}
-   if(hold.userId!==userId)throw fail('Hold owner conflict',409);
-   const run=hold.runId?await runLock(db,hold.runId):null;
-   if(action==='release'){
-    const count=await db.seatAllocation.updateMany({where:{bookingId:id,status:{in:['HELD','BOOKED']}},data:{status:'RELEASED'}});hold=await db.inventoryHold.update({where:{bookingId:id},data:{status:'RELEASED'}});if(count.count)await changed(db,run.id,'SEATS_RELEASED');return view(hold);
-   }
-   if(hold.status==='CONFIRMED'){if(run.status!=='OPEN')return{...view(hold),status:'RUN_UNAVAILABLE'};return view(hold);}
-   if(hold.status!=='HELD')return view(hold);
-   if(hold.expiresAt<=now()){
-    await db.seatAllocation.updateMany({where:{bookingId:id,status:'HELD'},data:{status:'EXPIRED'}});hold=await db.inventoryHold.update({where:{bookingId:id},data:{status:'EXPIRED'}});await changed(db,run.id,'HOLDS_EXPIRED');return view(hold);
-   }
-   if(run.status!=='OPEN'||await db.inventoryJob.findUnique({where:{scheduleId_originDate:{scheduleId:run.scheduleId,originDate:run.originDate}}}))return{...view(hold),status:'RUN_UNAVAILABLE'};
-   const expected=hold.snapshot.seats.length;const allocations=await db.seatAllocation.updateMany({where:{bookingId:id,status:'HELD',expiresAt:{gt:now()}},data:{status:'BOOKED',expiresAt:null}});if(allocations.count!==expected)throw fail('Hold allocation conflict',409);
-   hold=await db.inventoryHold.update({where:{bookingId:id},data:{status:'CONFIRMED'}});await changed(db,run.id,'SEATS_BOOKED');return view(hold);
-  },{timeout:30000,maxWait:10000});
- }
- async function get(id,userId){z.uuid().parse(id);z.uuid().parse(userId);const hold=await prisma.inventoryHold.findUnique({where:{bookingId:id}});if(!hold||hold.userId!==userId)throw fail('Hold not found',404);return view(hold);}
- return{create,get,confirm:(id,body)=>operate(id,body,'confirm'),release:(id,body)=>operate(id,body,'release')};
+const { z } = require('zod');
+const { Prisma } = require('@prisma/client');
+const { createHash } = require('node:crypto');
+const { catalogLock } = require('./catalog');
+const { recordAvailability } = require('./outbox');
+const { fail } = require('./availability');
+
+// What Booking must send to hold seats.
+const input = z
+  .object({
+    userId: z.uuid(),
+    runId: z.uuid(),
+    fromSequence: z.number().int().min(1).max(199),
+    toSequence: z.number().int().min(2).max(200),
+    classCode: z.enum(['SL', '3A', '2A', '1A', 'CC', '2S', 'EC', '3E']),
+    quantity: z.number().int().min(1).max(6),
+    deadlineAt: z.iso.datetime({ offset: true }),
+    requestedSeatIds: z
+      .array(z.uuid().transform((id) => id.toLowerCase()))
+      .min(1)
+      .max(6)
+      .optional(),
+  })
+  .strict()
+  .refine((value) => value.toSequence > value.fromSequence)
+  .refine(
+    (value) =>
+      !value.requestedSeatIds ||
+      (value.requestedSeatIds.length === value.quantity &&
+        new Set(value.requestedSeatIds).size === value.quantity),
+    'Select one distinct seat per passenger',
+  );
+
+const owner = z.object({ userId: z.uuid() }).strict();
+
+const TRANSACTION_OPTIONS = { timeout: 30000, maxWait: 10000 };
+
+// Picks the fields of a hold that Booking needs.
+const publicHold = (hold) => ({
+  holdId: hold.bookingId,
+  status: hold.status,
+  expiresAt: hold.expiresAt,
+  snapshot: hold.snapshot,
+});
+
+// Finds the boarding and destination stops and checks that passengers can use them.
+async function loadJourneyStops(db, runId, fromSequence, toSequence) {
+  const stops = await db.runStop.findMany({
+    where: { runId, sequence: { in: [fromSequence, toSequence] } },
+    orderBy: { sequence: 'asc' },
+  });
+
+  if (stops.length !== 2 || !stops[0].departureAt || !stops[1].arrivalAt) {
+    throw fail('Invalid journey segment', 400);
+  }
+
+  return stops;
 }
-module.exports={createHoldService};
+
+// True while a catalogue change for this run is still waiting to be applied.
+async function hasPendingUpdate(db, run) {
+  const job = await db.inventoryJob.findUnique({
+    where: { scheduleId_originDate: { scheduleId: run.scheduleId, originDate: run.originDate } },
+  });
+
+  return Boolean(job);
+}
+
+// Finds and locks free seats for the journey. A seat is taken only if another journey overlaps,
+// so one seat can be sold A->B and again B->C. SKIP LOCKED passes over seats being taken now.
+async function findFreeSeats(db, runId, request) {
+  const onlyChosenSeats = request.requestedSeatIds
+    ? Prisma.sql`AND s.id IN (${Prisma.join(request.requestedSeatIds.map((id) => Prisma.sql`${id}::uuid`))})`
+    : Prisma.empty;
+
+  const seats = await db.$queryRaw`
+    SELECT s.id,s.coach_code,s.seat_number,s.seat_type
+    FROM seat_inventory s
+    JOIN run_coaches c ON c.run_id=s.run_id AND c.coach_code=s.coach_code
+    WHERE s.run_id=${runId}::uuid AND s.is_bookable AND c.class_code=${request.classCode}
+      ${onlyChosenSeats}
+      AND NOT EXISTS(
+        SELECT 1 FROM seat_allocations a
+        WHERE a.seat_id=s.id AND a.status IN ('HELD','BOOKED')
+          AND a.from_sequence<${request.toSequence} AND a.to_sequence>${request.fromSequence})
+    ORDER BY c.position,s.seat_number,s.id
+    LIMIT ${request.quantity} FOR UPDATE OF s SKIP LOCKED`;
+
+  // Keep the customer's order, so each passenger gets the seat picked for them.
+  if (request.requestedSeatIds && seats.length === request.quantity) {
+    const seatById = new Map(seats.map((seat) => [seat.id, seat]));
+    return request.requestedSeatIds.map((id) => seatById.get(id));
+  }
+
+  return seats;
+}
+
+// Explains why seats could not be held.
+function rejectionReason(run, request, deadlinePassed) {
+  if (run.status !== 'OPEN') return 'RUN_UNAVAILABLE';
+  if (deadlinePassed) return 'HOLD_DEADLINE';
+  return request.requestedSeatIds ? 'SELECTED_SEATS_UNAVAILABLE' : 'SEATS_UNAVAILABLE';
+}
+
+// Copies the journey and seat details, so a ticket stays the same if the timetable changes later.
+function buildSnapshot(run, request, [boarding, destination], seats) {
+  return {
+    runId: run.id,
+    scheduleId: run.scheduleId,
+    originDate: run.originDate.toISOString().slice(0, 10),
+    trainNumber: run.trainNumber,
+    classCode: request.classCode,
+    fromSequence: request.fromSequence,
+    toSequence: request.toSequence,
+    boardingAt: boarding.departureAt.toISOString(),
+    arrivalAt: destination.arrivalAt.toISOString(),
+    fromCode: boarding.code,
+    toCode: destination.code,
+    distanceMeters: destination.distanceMeters - boarding.distanceMeters,
+    seats: seats.map((seat, index) => ({
+      seatId: seat.id,
+      coachCode: seat.coach_code,
+      seatNumber: seat.seat_number,
+      seatType: seat.seat_type,
+      passengerIndex: index,
+    })),
+  };
+}
+
+// Creates the seat hold operations used by the booking saga: hold, confirm and release.
+//
+// Three layers stop double booking: locks make requests take turns, the query above skips taken
+// seats, and a PostgreSQL exclusion constraint refuses overlapping bookings even if code is wrong.
+function createHoldService({ prisma, holdSeconds = 300, now = () => new Date() }) {
+  // Makes requests take turns: first against catalogue updates, then for the same booking.
+  async function lockBooking(db, bookingId) {
+    await catalogLock(db);
+    await db.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${bookingId},0))`;
+  }
+
+  // Locks one train run until the transaction ends and returns its latest data.
+  async function lockRun(db, id) {
+    await db.$queryRaw`SELECT id FROM train_runs WHERE id=${id}::uuid FOR UPDATE`;
+    return db.trainRun.findUnique({ where: { id } });
+  }
+
+  // Frees seats whose hold time has run out. Returns whether anything changed.
+  async function expireOldHolds(db, runId) {
+    const outOfTime = { runId, status: 'HELD', expiresAt: { lte: now() } };
+
+    const due = await db.seatAllocation.findMany({
+      where: outOfTime,
+      select: { bookingId: true },
+    });
+
+    if (!due.length) return false;
+    await db.seatAllocation.updateMany({ where: outOfTime, data: { status: 'EXPIRED' } });
+    await db.inventoryHold.updateMany({
+      where: { bookingId: { in: due.map((row) => row.bookingId).filter(Boolean) }, status: 'HELD' },
+      data: { status: 'EXPIRED' },
+    });
+    return true;
+  }
+
+  // Raises the run's revision and queues new seat counts for Search.
+  async function publishSeatChange(db, runId, reason) {
+    const run = await db.trainRun.update({
+      where: { id: runId },
+      data: { revision: { increment: 1 } },
+    });
+
+    await recordAvailability(db, run, reason, now());
+  }
+
+  // Changes the status of a hold.
+  function setHoldStatus(db, bookingId, status) {
+    return db.inventoryHold.update({ where: { bookingId }, data: { status } });
+  }
+
+  // Holds every requested seat or none. Repeating a request returns the first answer.
+  async function create(id, body) {
+    z.uuid().parse(id);
+    const request = input.parse(body);
+    const requestHash = createHash('sha256').update(JSON.stringify(request)).digest('hex');
+
+    return prisma.$transaction(async (db) => {
+      await lockBooking(db, id);
+      const known = await db.inventoryHold.findUnique({ where: { bookingId: id } });
+      if (known) {
+        const sameRequest = !known.requestHash || known.requestHash === requestHash;
+        if (known.userId !== request.userId || !sameRequest) {
+          throw fail('Hold request identity conflict', 409);
+        }
+
+        return publicHold(known);
+      }
+
+      const run = await lockRun(db, request.runId);
+      if (!run) throw fail('Train run not found', 404);
+      const stops = await loadJourneyStops(db, run.id, request.fromSequence, request.toSequence);
+      if (await hasPendingUpdate(db, run)) throw fail('Inventory update pending', 503);
+
+      // The hold ends at the earliest of: its time limit, the booking deadline, or departure.
+      const expiresAt = new Date(
+        Math.min(
+          +now() + holdSeconds * 1000,
+          Date.parse(request.deadlineAt),
+          +stops[0].departureAt,
+        ),
+      );
+
+      const expired = await expireOldHolds(db, run.id);
+      const canHold = run.status === 'OPEN' && expiresAt > now();
+      const seats = canHold ? await findFreeSeats(db, run.id, request) : [];
+      const holdData = { bookingId: id, userId: request.userId, runId: run.id, requestHash };
+
+      if (seats.length !== request.quantity) {
+        const reason = rejectionReason(run, request, expiresAt <= now());
+
+        const rejected = await db.inventoryHold.create({
+          data: { ...holdData, status: 'REJECTED', snapshot: { reason } },
+        });
+
+        if (expired) await publishSeatChange(db, run.id, 'HOLDS_EXPIRED');
+        return publicHold(rejected);
+      }
+
+      const snapshot = buildSnapshot(run, request, stops, seats);
+
+      const hold = await db.inventoryHold.create({
+        data: { ...holdData, status: 'HELD', expiresAt, snapshot },
+      });
+
+      await db.seatAllocation.createMany({
+        data: seats.map((seat) => ({
+          runId: run.id,
+          seatId: seat.id,
+          fromSequence: request.fromSequence,
+          toSequence: request.toSequence,
+          userId: request.userId,
+          bookingId: id,
+          status: 'HELD',
+          expiresAt,
+        })),
+      });
+      await publishSeatChange(db, run.id, 'SEATS_HELD');
+      return publicHold(hold);
+    }, TRANSACTION_OPTIONS);
+  }
+
+  // Locks a booking's hold and its run after checking the owner. The hold is null if missing.
+  async function lockOwnedHold(db, id, userId) {
+    await lockBooking(db, id);
+    const hold = await db.inventoryHold.findUnique({ where: { bookingId: id } });
+    if (!hold) return { hold: null, run: null };
+    if (hold.userId !== userId) throw fail('Hold owner conflict', 409);
+    return { hold, run: hold.runId ? await lockRun(db, hold.runId) : null };
+  }
+
+  // Turns a hold into a booking after payment. Repeating it is safe.
+  async function confirm(id, body) {
+    z.uuid().parse(id);
+    const { userId } = owner.parse(body);
+    return prisma.$transaction(async (db) => {
+      const { hold, run } = await lockOwnedHold(db, id, userId);
+      if (!hold) throw fail('Hold not found', 404);
+
+      const unavailable = { ...publicHold(hold), status: 'RUN_UNAVAILABLE' };
+      if (hold.status === 'CONFIRMED') {
+        return run.status === 'OPEN' ? publicHold(hold) : unavailable;
+      }
+
+      if (hold.status !== 'HELD') return publicHold(hold);
+
+      if (hold.expiresAt <= now()) {
+        await db.seatAllocation.updateMany({
+          where: { bookingId: id, status: 'HELD' },
+          data: { status: 'EXPIRED' },
+        });
+
+        const expired = await setHoldStatus(db, id, 'EXPIRED');
+        await publishSeatChange(db, run.id, 'HOLDS_EXPIRED');
+        return publicHold(expired);
+      }
+
+      if (run.status !== 'OPEN' || (await hasPendingUpdate(db, run))) return unavailable;
+
+      const booked = await db.seatAllocation.updateMany({
+        where: { bookingId: id, status: 'HELD', expiresAt: { gt: now() } },
+        data: { status: 'BOOKED', expiresAt: null },
+      });
+
+      // Every passenger needs a seat. Throwing here undoes the whole transaction.
+      if (booked.count !== hold.snapshot.seats.length) throw fail('Hold allocation conflict', 409);
+      const confirmed = await setHoldStatus(db, id, 'CONFIRMED');
+      await publishSeatChange(db, run.id, 'SEATS_BOOKED');
+      return publicHold(confirmed);
+    }, TRANSACTION_OPTIONS);
+  }
+
+  // Gives the seats back. Repeating it is safe.
+  async function release(id, body) {
+    z.uuid().parse(id);
+    const { userId } = owner.parse(body);
+    return prisma.$transaction(async (db) => {
+      const { hold, run } = await lockOwnedHold(db, id, userId);
+      if (!hold) {
+        // A release can arrive before its hold. Saving it stops the late hold from taking seats.
+        return publicHold(
+          await db.inventoryHold.create({ data: { bookingId: id, userId, status: 'RELEASED' } }),
+        );
+      }
+
+      const freed = await db.seatAllocation.updateMany({
+        where: { bookingId: id, status: { in: ['HELD', 'BOOKED'] } },
+        data: { status: 'RELEASED' },
+      });
+
+      const released = await setHoldStatus(db, id, 'RELEASED');
+      if (freed.count) await publishSeatChange(db, run.id, 'SEATS_RELEASED');
+      return publicHold(released);
+    }, TRANSACTION_OPTIONS);
+  }
+
+  // Returns a hold to its owner.
+  async function get(id, userId) {
+    z.uuid().parse(id);
+    z.uuid().parse(userId);
+    const hold = await prisma.inventoryHold.findUnique({ where: { bookingId: id } });
+    if (!hold || hold.userId !== userId) throw fail('Hold not found', 404);
+    return publicHold(hold);
+  }
+
+  return { create, get, confirm, release };
+}
+
+module.exports = { createHoldService };

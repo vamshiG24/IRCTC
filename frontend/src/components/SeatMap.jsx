@@ -2,7 +2,10 @@ import { useState } from 'react';
 import { Check, LockKeyhole, RefreshCw, TrainFront, X } from 'lucide-react';
 import { timeLabel } from '../lib/format';
 
+// Turns SIDE_LOWER into "side lower".
 const seatType = (value) => value.toLowerCase().replaceAll('_', ' ');
+
+// Shows the seats of one coach. Colours show which are free, held or booked.
 export default function SeatMap({
   inventory,
   passengers,
@@ -15,11 +18,13 @@ export default function SeatMap({
   const [coachCode, setCoachCode] = useState('');
   const coaches = inventory?.coaches || [];
   const coach = coaches.find((item) => item.coachCode === coachCode) || coaches[0];
+
   const allSeats = new Map(
     coaches.flatMap((item) =>
       item.seats.map((seat) => [seat.seatId, { ...seat, coachCode: item.coachCode }]),
     ),
   );
+
   return (
     <section className="seat-map" aria-labelledby="seat-map-title">
       <div className="seat-map-heading">
@@ -94,12 +99,14 @@ export default function SeatMap({
           </div>
           <div className="seat-grid">
             {coach.seats.map((seat) => {
-              const index = selected.indexOf(seat.seatId),
-                picked = index !== -1;
+              const index = selected.indexOf(seat.seatId);
+              const picked = index !== -1;
+
               const status =
                 seat.booked && seat.locked
                   ? 'Booked and locked on different parts of this segment'
                   : seat.status.toLowerCase();
+
               return (
                 <button
                   key={seat.seatId}

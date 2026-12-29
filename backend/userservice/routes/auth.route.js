@@ -1,5 +1,16 @@
 const express = require('express');
-const { sendSignupOtp, signup, sendAdminSignupOtp, adminSignup, login, refresh, logout, me } = require('../controllers/auth.controller');
+
+const {
+  sendSignupOtp,
+  signup,
+  sendAdminSignupOtp,
+  adminSignup,
+  login,
+  refresh,
+  logout,
+  me,
+} = require('../controllers/auth.controller');
+
 const createAuthRateLimiter = require('../middleware/authRateLimit');
 const { requireGatewayUser } = require('../../shared/gatewayIdentity');
 const trustedOrigin = require('../middleware/trustedOrigin');
