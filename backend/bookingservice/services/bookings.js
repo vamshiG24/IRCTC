@@ -34,7 +34,17 @@ function createBookings({prisma,config,now=()=>new Date()}){
   if(row.state==='CONFIRMED'&&Date.parse(row.journey.boardingAt)<=+now())throw fail('This journey has already departed',409);
   const next=await transition(db,row,'COMPENSATING','USER_CANCELLED',{cancelRequested:true,failureCode:'USER_CANCELLED',nextAttemptAt:now()});return{data:publicBooking(next)};
  });}
+ // Called when an account is deleted. Repeating it is safe; departed journeys are kept as history.
+ async function cancelAllForUser(userId){z.uuid().parse(userId);let cancelled=0;
+  const active=['RESERVING','AWAITING_PAYMENT','CONFIRMING','CONFIRMED'];const rows=await prisma.booking.findMany({where:{userId,state:{in:active}},select:{id:true}});
+  for(const {id} of rows)await prisma.$transaction(async db=>{
+   await db.$queryRaw`SELECT id FROM bookings WHERE id=${id}::uuid FOR UPDATE`;const row=await db.booking.findUnique({where:{id}});
+   if(!active.includes(row.state)||(row.state==='CONFIRMED'&&Date.parse(row.journey.boardingAt)<=+now()))return;
+   await transition(db,row,'COMPENSATING','ACCOUNT_DELETED',{cancelRequested:true,failureCode:'ACCOUNT_DELETED',nextAttemptAt:now()});cancelled++;
+  },{timeout:10000});
+  return{cancelled};
+ }
  async function ticket(userId,id){const result=await get(userId,id);if(result.data.state!=='CONFIRMED'||!result.data.pnr)throw fail('Ticket is available only for a confirmed booking',409);return{demo:true,message:'IRCTC Demo ticket. Not valid for travel.',data:result.data};}
- return{create,get,list,cancel,ticket};
+ return{create,get,list,cancel,cancelAllForUser,ticket};
 }
 module.exports={createBookings,transition,command,publicBooking,fail};

@@ -41,3 +41,14 @@ model NotificationOutbox {
   @@index([publishedAt, nextAttemptAt])
   @@map("notification_outbox")
 }
+
+// Written with the user deletion and removed once bookingservice acknowledges it.
+model PendingAccountDeletion {
+  userId        String   @id @db.Uuid
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now()) @db.Timestamptz(3)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([nextAttemptAt])
+  @@map("pending_account_deletions")
+}

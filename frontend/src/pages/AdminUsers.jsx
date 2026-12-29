@@ -179,7 +179,7 @@ export default function AdminUsers() {
         <Modal title="Delete user account?" onClose={() => setTarget(null)}>
           <p>
             This permanently deletes <strong>{target.email}</strong> and revokes all of their active
-            sessions.
+            sessions. Their upcoming bookings are cancelled and paid ones are refunded.
           </p>
           <div className="account-form-actions">
             <Button className="button-danger" loading={deleting} onClick={deleteUser}>

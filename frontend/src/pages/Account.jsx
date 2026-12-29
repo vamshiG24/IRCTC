@@ -516,7 +516,7 @@ export default function Account() {
                 <h2 id="danger-title">
                   <Trash2 size={18} /> Delete account
                 </h2>
-                <p>Permanently remove your profile and sign out all devices. This cannot be undone.</p>
+                <p>Permanently remove your profile, cancel your upcoming bookings and sign out all devices. This cannot be undone.</p>
               </div>
               <Button
                 type="button"
@@ -558,7 +558,8 @@ export default function Account() {
         <Modal title="Delete your account" onClose={() => setDeleteOpen(false)}>
           <p>
             This permanently deletes your account (<strong>{user.email}</strong>) and signs you out
-            everywhere.
+            everywhere. Upcoming bookings are cancelled and paid ones are refunded. You will not
+            receive a cancellation email.
           </p>
           <label className="radio-row account-google-toggle">
             <input

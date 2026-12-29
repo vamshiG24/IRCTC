@@ -31,6 +31,7 @@ const {
   deleteUserById,
 } = require('../controllers/user.controller');
 const { createGatewayContext, requireGatewayUser, requireGatewayAdmin } = require('../../shared/gatewayIdentity');
+const { processAccountDeletions } = require('../events/accountDeletions');
 const { createSession } = require('../utils/tokens');
 const errorHandler = require('../middleware/errorHandler');
 
@@ -129,6 +130,7 @@ describe('user management: update, password, sessions, reset, delete, admin', { 
     });
     t.after(async () => {
       await prisma.user.deleteMany({ where: { id: user.id } });
+      await prisma.pendingAccountDeletion.deleteMany({ where: { userId: user.id } });
       await redisClient.del(`userservice:profile:${user.id}`);
       const sids = await redisClient.sMembers(`userservice:user-sessions:${user.id}`);
       if (sids.length) await redisClient.del(sids.map((id) => `userservice:session:${id}`));
@@ -257,6 +259,34 @@ describe('user management: update, password, sessions, reset, delete, admin', { 
     assert.equal(await prisma.user.count({ where: { id: user.id } }), 0);
     assert.equal(await redisClient.exists(`userservice:session:${auth.sessionId}`), 0);
     assert.equal(await redisClient.exists(`userservice:profile:${user.id}`), 0);
+
+    // The booking cancellation survives an outage and is removed only once acknowledged.
+    const calls = [];
+    const pending = () => prisma.pendingAccountDeletion.findUnique({ where: { userId: user.id } });
+    await processAccountDeletions({ userIds: [user.id], fetcher: async () => { throw new Error('Booking down'); } });
+    assert.equal((await pending()).attempts, 1);
+    await prisma.pendingAccountDeletion.update({ where: { userId: user.id }, data: { nextAttemptAt: new Date(0) } });
+    await processAccountDeletions({ userIds: [user.id], fetcher: async (url, options) => { calls.push({ url, options }); return { ok: true }; } });
+    assert.equal(await pending(), null);
+    assert.equal(calls[0].url, `${config.bookingServiceUrl}/internal/users/${user.id}/cancel-bookings`);
+    assert.equal(calls[0].options.method, 'POST');
+  });
+
+  it('gives known and unknown emails the same reset replies, even when Kafka is down', async (t) => {
+    const user = await createUser(t);
+    const missing = `missing-${randomUUID()}@example.com`;
+    t.after(() => {
+      const prefix = `userservice:reset-otp:{${createHash('sha256').update(missing).digest('hex')}}`;
+      return redisClient.del([`${prefix}:code`, `${prefix}:cooldown`]);
+    });
+    notifications.publishNotification = async () => { throw new Error('Kafka down'); };
+    const ask = (email) => req('/api/v1/auth/password/reset/otp', { method: 'POST', body: { email } });
+    for (const status of [202, 429]) {
+      const known = await ask(user.email);
+      const unknown = await ask(missing);
+      assert.equal(known.status, status);
+      assert.deepEqual(unknown, known);
+    }
   });
 
   it('deletes a Google-only account only when confirmText is DELETE', async (t) => {
@@ -277,8 +307,13 @@ describe('user management: update, password, sessions, reset, delete, admin', { 
     const auth = await makeAuth(user);
 
     // Unknown email still gets generic 202 and sends no event.
+    const missing = `missing-${randomUUID()}@example.com`;
+    t.after(() => {
+      const prefix = `userservice:reset-otp:{${createHash('sha256').update(missing).digest('hex')}}`;
+      return redisClient.del([`${prefix}:code`, `${prefix}:cooldown`]);
+    });
     const unknown = await req('/api/v1/auth/password/reset/otp', {
-      method: 'POST', body: { email: `missing-${randomUUID()}@example.com` },
+      method: 'POST', body: { email: missing },
     });
     assert.equal(unknown.status, 202);
     assert.equal(published.length, 0);
@@ -288,6 +323,7 @@ describe('user management: update, password, sessions, reset, delete, admin', { 
     assert.equal(otpRes.status, 202);
     assert.equal(published.length, 1);
     const event = published[0];
+    assert.equal(event.data.purpose, 'reset');
     const otp = decryptOtp(event.data.otp, config.notificationEncryptionKey, event.id);
 
     const reset = await req('/api/v1/auth/password/reset', {
@@ -326,6 +362,7 @@ describe('user management: update, password, sessions, reset, delete, admin', { 
     const adminDel = await req(`/api/v1/users/${member.id}`, { method: 'DELETE', auth: adminAuth });
     assert.equal(adminDel.status, 200);
     assert.equal(await prisma.user.count({ where: { id: member.id } }), 0);
+    assert.equal(await prisma.pendingAccountDeletion.count({ where: { userId: member.id } }), 1);
     assert.equal(await redisClient.exists(`userservice:session:${memberAuth.sessionId}`), 0);
   });
 });

@@ -2,6 +2,7 @@ const argon2 = require('argon2');
 const { randomBytes } = require('node:crypto');
 const prisma = require('../config/prisma');
 const { redisClient, connectRedis } = require('../config/redis');
+const { deleteUserAndQueueCancellation } = require('../events/accountDeletions');
 const { sendOtp, verifyOtp, normalizeEmail } = require('../utils/email');
 const {
   createSession,
@@ -226,7 +227,7 @@ async function deleteAccount(req, res, next) {
       }
     }
 
-    await prisma.user.delete({ where: { id: user.id } });
+    await deleteUserAndQueueCancellation(user.id);
     await revokeAllUserSessions(user.id);
     await invalidateUserProfile(user.id);
     clearAuthCookies(res);
@@ -251,10 +252,9 @@ async function requestPasswordResetOtp(req, res, next) {
       select: { id: true, isEmailVerified: true, passwordHash: true },
     });
 
-    // Always return the same generic 202 response to prevent account enumeration.
-    if (user?.isEmailVerified && user.passwordHash) {
-      await sendOtp(email, { purpose: 'reset' });
-    }
+    // Every email gets the same cooldown, errors and response. Only a real password
+    // account is sent a code, so the reply does not reveal whether one exists.
+    await sendOtp(email, { purpose: 'reset', deliver: Boolean(user?.isEmailVerified && user.passwordHash) });
     return res.status(202).json({
       message: 'If an account with that email exists, a reset code has been queued',
       expiresIn: 300,
@@ -379,7 +379,7 @@ async function deleteUserById(req, res, next) {
       throw requestError('Use DELETE /api/v1/users/me to delete your own account', 400);
     }
 
-    await prisma.user.delete({ where: { id } });
+    await deleteUserAndQueueCancellation(id);
     await revokeAllUserSessions(id);
     await invalidateUserProfile(id);
 

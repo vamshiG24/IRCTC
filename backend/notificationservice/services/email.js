@@ -20,6 +20,9 @@ function validateEvent(event) {
       Date.parse(event.data.expiresAt) > Date.parse(event.occurredAt) + 300000)) {
     throw new NotificationError('INVALID_OTP_EXPIRY');
   }
+  if (event.type === OTP_EMAIL && ![undefined, 'signup', 'reset'].includes(event.data.purpose)) {
+    throw new NotificationError('INVALID_OTP_PURPOSE');
+  }
   if (event.type === WELCOME_EMAIL && (typeof event.data.firstName !== 'string' ||
       !event.data.firstName.trim() || event.data.firstName.length > 100 ||
       !/^[a-f0-9-]{36}$/i.test(event.data.userId))) {
@@ -38,10 +41,11 @@ function renderEmail(event, config) {
     try { otp = decryptOtp(event.data.otp, config.notificationEncryptionKey, event.id); }
     catch { throw new NotificationError('INVALID_ENCRYPTED_OTP'); }
     if (!/^\d{6}$/.test(otp)) throw new NotificationError('INVALID_ENCRYPTED_OTP');
+    const label = event.data.purpose === 'reset' ? 'password reset' : 'signup verification';
     content = {
-      subject: 'Your IRCTC signup verification code',
-      text: `Your IRCTC signup verification code is ${otp}. It expires 5 minutes after your request. If you did not request this code, ignore this email.`,
-      html: `<p>Your IRCTC signup verification code is:</p><p><strong>${otp}</strong></p><p>It expires 5 minutes after your request. If you did not request this code, ignore this email.</p>`,
+      subject: `Your IRCTC ${label} code`,
+      text: `Your IRCTC ${label} code is ${otp}. It expires 5 minutes after your request. If you did not request this code, ignore this email.`,
+      html: `<p>Your IRCTC ${label} code is:</p><p><strong>${otp}</strong></p><p>It expires 5 minutes after your request. If you did not request this code, ignore this email.</p>`,
     };
   } else if([BOOKING_CONFIRMED_EMAIL,BOOKING_CANCELLED_EMAIL].includes(event.type)) {
     const d=event.data;

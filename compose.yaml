@@ -10,6 +10,7 @@ x-userservice-environment: &userservice-environment
   REQUIRE_GATEWAY: "true"
   GATEWAY_TRUSTED_PROXY: uniquelocal
   GATEWAY_ORIGIN: ${PUBLIC_API_ORIGIN:-http://localhost:3000}
+  BOOKING_SERVICE_URL: http://bookingservice:3006
 
 services:
   redis:
@@ -580,12 +581,14 @@ services:
       PAYMENT_SERVICE_URL: http://paymentservice:3007
       REDIS_HOST: redis
       REDIS_INTERNAL_PORT: 6379
-      TRUST_PROXY: ""
+      # Trust forwarded client addresses from the frontend nginx only, not from direct callers.
+      TRUST_PROXY: ${FRONTEND_PROXY_IP:-172.30.250.10}
     ports:
       - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in the root .env}:${GATEWAY_PORT:-3000}:3000"
     networks:
       - application
       - data
+      - web
     depends_on:
       redis:
         condition: service_healthy
@@ -617,7 +620,9 @@ services:
     restart: unless-stopped
     ports:
       - "${DOCKER_BIND_ADDRESS:?Set DOCKER_BIND_ADDRESS in root .env}:${FRONTEND_PORT:-5173}:80"
-    networks: [application]
+    networks:
+      web:
+        ipv4_address: ${FRONTEND_PROXY_IP:-172.30.250.10}
     depends_on:
       apigateway:
         condition: service_healthy
@@ -630,6 +635,12 @@ networks:
     internal: true
   tools:
     driver: bridge
+  # Fixed subnet so the gateway can trust exactly one proxy address.
+  web:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${WEB_SUBNET:-172.30.250.0/24}
 
 volumes:
   redis_data:

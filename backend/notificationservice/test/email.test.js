@@ -43,6 +43,18 @@ describe('notification email delivery with PostgreSQL and stubbed SMTP', () => {
     assert.match(messages[0].text, /042891/);
     assert.equal(messages[0].to, input.data.email);
   });
+  it('labels reset codes separately and treats older events as signup codes', async () => {
+    const reset = event(OTP_EMAIL);
+    reset.data.purpose = 'reset';
+    await handle(reset);
+    assert.equal(messages[0].subject, 'Your IRCTC password reset code');
+    assert.equal(/signup/i.test(messages[0].text + messages[0].html), false);
+    await handle(event(OTP_EMAIL));
+    assert.equal(messages[1].subject, 'Your IRCTC signup verification code');
+    const unknown = event(OTP_EMAIL);
+    unknown.data.purpose = 'other';
+    await assert.rejects(handle(unknown), { code: 'INVALID_OTP_PURPOSE' });
+  });
   it('escapes names in the welcome HTML', async () => {
     const input = event();
     input.data.firstName = '<script>alert(1)</script>';

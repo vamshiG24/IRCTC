@@ -16,6 +16,6 @@ router.get('/auth/authorization', requireGatewayUser, async (req, res, next) => 
 router.get('/users/:id/contact', async (req,res,next) => {
   if(!req.gatewayVerified)return res.sendStatus(403);
   if(!/^[a-f0-9-]{36}$/i.test(req.params.id))return res.sendStatus(400);
-  try{const user=await prisma.user.findFirst({where:{id:req.params.id,isEmailVerified:true},select:{email:true}});res.set('Cache-Control','no-store');if(!user)return res.sendStatus(404);return res.json(user);}catch(error){return next(error);}
+  try{const user=await prisma.user.findFirst({where:{id:req.params.id,isEmailVerified:true},select:{email:true}});res.set('Cache-Control','no-store');if(!user)return res.status(404).json({error:{code:'USER_NOT_FOUND',message:'User not found'}});return res.json(user);}catch(error){return next(error);}
 });
 module.exports = router;

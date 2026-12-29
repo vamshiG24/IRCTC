@@ -81,7 +81,7 @@ function otpDigest(email, otp) {
     .digest('hex');
 }
 
-async function sendOtp(email, { purpose = 'signup' } = {}) {
+async function sendOtp(email, { purpose = 'signup', deliver = true } = {}) {
   const recipient = normalizeEmail(email);
 
   const otp = randomInt(0, 1000000).toString().padStart(6, '0');
@@ -89,6 +89,7 @@ async function sendOtp(email, { purpose = 'signup' } = {}) {
   const id = randomUUID();
   const event = notificationEvent(OTP_EMAIL, {
     email: recipient,
+    purpose,
     otp: encryptOtp(otp, config.notificationEncryptionKey, id),
     expiresAt: new Date(Date.now() + OTP_TTL_SECONDS * 1000).toISOString(),
   }, id);
@@ -104,6 +105,16 @@ async function sendOtp(email, { purpose = 'signup' } = {}) {
     const error = requestError('Please wait before requesting another verification code', 429);
     error.retryAfter = retryAfter;
     throw error;
+  }
+
+  if (purpose === 'reset') {
+    // Do not wait or report failure: either would reveal that the account exists.
+    if (deliver) {
+      notifications.publishNotification(event).catch(() => {
+        logger.error('Unable to queue password reset email');
+      });
+    }
+    return { expiresIn: OTP_TTL_SECONDS };
   }
 
   try {

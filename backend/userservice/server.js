@@ -8,6 +8,7 @@ const logger = require('./config/logger');
 const { connectRedis, redisClient } = require('./config/redis');
 const { connectKafka, disconnectKafka } = require('./config/kafka');
 const { startWelcomePublisher } = require('./events/welcomeOutbox');
+const { startAccountDeletionWorker } = require('./events/accountDeletions');
 const prisma = require('./config/prisma');
 const { encryptionKey } = require('../shared/notifications');
 const reqLogger = require('./middleware/reqLogger');
@@ -20,6 +21,7 @@ const app = express();
 const port = config.port;
 let server;
 let stopWelcomePublisher;
+let stopAccountDeletionWorker;
 let stopping = false;
 
 app.set('trust proxy', config.gatewayTrustedProxy);
@@ -66,6 +68,7 @@ async function startServer() {
 
   server.on('listening', () => {
     stopWelcomePublisher = startWelcomePublisher();
+    stopAccountDeletionWorker = startAccountDeletionWorker();
     logger.info(`User service running at http://localhost:${port}`);
   });
 
@@ -79,6 +82,7 @@ async function shutdown() {
   stopping = true;
   if (server?.listening) await new Promise((resolve) => server.close(resolve));
   if (stopWelcomePublisher) await stopWelcomePublisher();
+  if (stopAccountDeletionWorker) await stopAccountDeletionWorker();
   await disconnectKafka();
   await prisma.$disconnect();
   if (redisClient.isOpen) await redisClient.close();

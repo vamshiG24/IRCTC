@@ -102,6 +102,17 @@ describe('API gateway authentication, routing, and circuit breakers', { timeout:
     assert.equal(f.seen[0].body, body);
   });
 
+  it('gives visitors behind the trusted proxy separate limits and ignores untrusted addresses', async (t) => {
+    const visit = (f, ip) => f.request('/api/v1/search/stations', { headers: { 'X-Forwarded-For': ip } });
+    const trusted = await fixture(t, { trustProxy: 'loopback', rateLimitMax: 1 });
+    assert.notEqual((await visit(trusted, '203.0.113.1')).status, 429);
+    assert.equal((await visit(trusted, '203.0.113.1')).status, 429);
+    assert.notEqual((await visit(trusted, '203.0.113.2')).status, 429);
+    const direct = await fixture(t, { trustProxy: '172.30.250.10', rateLimitMax: 1 });
+    assert.notEqual((await visit(direct, '203.0.113.1')).status, 429);
+    assert.equal((await visit(direct, '203.0.113.2')).status, 429);
+  });
+
   it('preserves both Set-Cookie headers and cookie paths', async (t) => {
     const f = await fixture(t);
     f.state.cookies = ['accessToken=access; Path=/; HttpOnly; SameSite=Lax', 'refreshToken=refresh; Path=/api/v1/auth; HttpOnly; SameSite=Lax'];
