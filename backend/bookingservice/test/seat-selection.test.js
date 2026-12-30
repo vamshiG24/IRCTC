@@ -12,7 +12,7 @@ if (
 
 const prisma = require('../config/prisma');
 const source = require('../../inventoryservice/config/prisma');
-const { createCatalogStore } = require('../../inventoryservice/services/catalog');
+const { createCatalogStore, catalogLock } = require('../../inventoryservice/services/catalog');
 const { createMaterializer } = require('../../inventoryservice/services/materializer');
 const { createAvailability } = require('../../inventoryservice/services/availability');
 const { createHoldService } = require('../../inventoryservice/services/holds');
@@ -269,6 +269,102 @@ describe('exact seat selection with PostgreSQL transactions and segment exclusio
       (await holds.create(randomUUID(), holdBody(g, [g.sl[0].id.toUpperCase()]))).snapshot.seats[0]
         .seatId,
       g.sl[0].id,
+    );
+  });
+  it('answers a taken seat without waiting for the lock, while a free seat still waits', async () => {
+    const g = await setup();
+    const taken = [g.sl[0].id];
+    assert.equal((await holds.create(randomUUID(), holdBody(g, taken))).status, 'HELD');
+
+    let freeSeatAnswered = false;
+    let waiting;
+
+    await source.$transaction(
+      async (db) => {
+        await catalogLock(db);
+        waiting = holds.create(randomUUID(), holdBody(g, [g.sl[1].id])).then((result) => {
+          freeSeatAnswered = true;
+          return result;
+        });
+
+        const refused = await holds.create(randomUUID(), holdBody(g, taken));
+        assert.equal(refused.status, 'REJECTED');
+        assert.equal(refused.snapshot.reason, 'SELECTED_SEATS_UNAVAILABLE');
+        assert.equal(freeSeatAnswered, false);
+      },
+      { timeout: 10000 },
+    );
+
+    assert.equal((await waiting).status, 'HELD');
+  });
+  it('keeps quick refusals repeatable and tied to one request', async () => {
+    const g = await setup();
+    const taken = [g.sl[0].id];
+    const owner = randomUUID();
+    const ownerBody = holdBody(g, taken);
+    const held = await holds.create(owner, ownerBody);
+
+    // The owner asking again gets the hold back, not "already taken".
+    assert.deepEqual(await holds.create(owner, ownerBody), held);
+
+    const id = randomUUID();
+    const body = holdBody(g, taken);
+    const answers = await Promise.all(Array.from({ length: 5 }, () => holds.create(id, body)));
+    for (const answer of answers) assert.deepEqual(answer, answers[0]);
+    assert.equal(answers[0].status, 'REJECTED');
+
+    for (const changed of [{ userId: randomUUID() }, { toSequence: 2 }]) {
+      await assert.rejects(
+        holds.create(id, { ...body, ...changed }),
+        (error) => error.statusCode === 409,
+      );
+    }
+
+    // A refusal is final for that booking, even after the seat becomes free.
+    await holds.release(owner, { userId: ownerBody.userId });
+    assert.equal((await holds.create(id, body)).status, 'REJECTED');
+    assert.equal((await holds.create(randomUUID(), holdBody(g, taken))).status, 'HELD');
+  });
+  it('still explains closed runs, pending updates and bad journeys when the seat is taken', async () => {
+    const g = await setup();
+    const taken = [g.sl[0].id];
+    await holds.create(randomUUID(), holdBody(g, taken));
+
+    const late = await holds.create(
+      randomUUID(),
+      holdBody(g, taken, { deadlineAt: new Date(clock - 1000).toISOString() }),
+    );
+    assert.equal(late.snapshot.reason, 'HOLD_DEADLINE');
+    await assert.rejects(
+      holds.create(randomUUID(), holdBody(g, taken, { toSequence: 99 })),
+      (error) => error.statusCode === 400,
+    );
+
+    await source.trainRun.update({ where: { id: g.run.id }, data: { status: 'SUSPENDED' } });
+    const closed = await holds.create(randomUUID(), holdBody(g, taken));
+    assert.equal(closed.snapshot.reason, 'RUN_UNAVAILABLE');
+
+    await source.trainRun.update({ where: { id: g.run.id }, data: { status: 'OPEN' } });
+    await source.inventoryJob.create({
+      data: { scheduleId: g.schedule.id, originDate: g.run.originDate },
+    });
+    await assert.rejects(
+      holds.create(randomUUID(), holdBody(g, taken)),
+      (error) => error.statusCode === 503,
+    );
+    await source.inventoryJob.deleteMany({ where: { scheduleId: g.schedule.id } });
+  });
+  it('gives one seat to exactly one of 200 buyers and answers everyone', async () => {
+    const g = await setup();
+    const results = await Promise.all(
+      Array.from({ length: 200 }, () => holds.create(randomUUID(), holdBody(g, [g.sl[0].id]))),
+    );
+
+    assert.equal(results.filter((row) => row.status === 'HELD').length, 1);
+    assert.equal(results.filter((row) => row.status === 'REJECTED').length, 199);
+    assert.equal(
+      await source.seatAllocation.count({ where: { runId: g.run.id, status: 'HELD' } }),
+      1,
     );
   });
   it('makes expired holds selectable immediately and safely reallocates them before expiry polling', async () => {

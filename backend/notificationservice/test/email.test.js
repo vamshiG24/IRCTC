@@ -133,8 +133,10 @@ describe('notification email delivery with PostgreSQL and stubbed SMTP', () => {
   });
   it('does not deliver an expired OTP', async () => {
     const input = event(OTP_EMAIL);
-    input.occurredAt = new Date(Date.now() - 301000).toISOString();
-    input.data.expiresAt = new Date(Date.now() - 1000).toISOString();
+    // One clock reading, so the code is valid for exactly five minutes.
+    const sentAt = Date.now() - 301000;
+    input.occurredAt = new Date(sentAt).toISOString();
+    input.data.expiresAt = new Date(sentAt + 300000).toISOString();
     assert.deepEqual(await handle(input), { status: 'expired' });
     assert.equal(messages.length, 0);
   });

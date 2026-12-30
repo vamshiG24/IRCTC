@@ -66,6 +66,28 @@ async function hasPendingUpdate(db, run) {
   return Boolean(job);
 }
 
+// Quick look without any lock: is a chosen seat already booked or on hold for this journey?
+// It answers false when the run is closed or changing, so the full check explains those cases.
+async function chosenSeatTaken(db, request, currentTime) {
+  if (!request.requestedSeatIds) return false;
+  const seatIds = request.requestedSeatIds.map((id) => Prisma.sql`${id}::uuid`);
+
+  const taken = await db.$queryRaw`
+    SELECT 1 AS taken
+    FROM seat_allocations a
+    JOIN train_runs r ON r.id=a.run_id
+    WHERE a.run_id=${request.runId}::uuid AND a.seat_id IN (${Prisma.join(seatIds)})
+      AND (a.status='BOOKED' OR (a.status='HELD' AND a.expires_at>${currentTime}))
+      AND a.from_sequence<${request.toSequence} AND a.to_sequence>${request.fromSequence}
+      AND r.status='OPEN'
+      AND NOT EXISTS(
+        SELECT 1 FROM inventory_jobs j
+        WHERE j.schedule_id=r.schedule_id AND j.origin_date=r.origin_date)
+    LIMIT 1`;
+
+  return taken.length > 0;
+}
+
 // Finds and locks free seats for the journey. A seat is taken only if another journey overlaps,
 // so one seat can be sold A->B and again B->C. SKIP LOCKED passes over seats being taken now.
 async function findFreeSeats(db, runId, request) {
@@ -93,6 +115,17 @@ async function findFreeSeats(db, runId, request) {
   }
 
   return seats;
+}
+
+// Returns the first answer when a request is repeated. The same booking ID with different details
+// is an error.
+function repeatAnswer(known, request, requestHash) {
+  const sameRequest = !known.requestHash || known.requestHash === requestHash;
+  if (known.userId !== request.userId || !sameRequest) {
+    throw fail('Hold request identity conflict', 409);
+  }
+
+  return publicHold(known);
 }
 
 // Explains why seats could not be held.
@@ -131,11 +164,54 @@ function buildSnapshot(run, request, [boarding, destination], seats) {
 //
 // Three layers stop double booking: locks make requests take turns, the query above skips taken
 // seats, and a PostgreSQL exclusion constraint refuses overlapping bookings even if code is wrong.
+// A quick check before the locks only makes "already taken" answers fast. It never gives a seat.
 function createHoldService({ prisma, holdSeconds = 300, now = () => new Date() }) {
   // Makes requests take turns: first against catalogue updates, then for the same booking.
   async function lockBooking(db, bookingId) {
     await catalogLock(db);
     await db.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${bookingId},0))`;
+  }
+
+  // The hold ends at the earliest of: its time limit, the booking deadline, or departure.
+  function holdExpiry(request, boarding) {
+    return new Date(
+      Math.min(+now() + holdSeconds * 1000, Date.parse(request.deadlineAt), +boarding.departureAt),
+    );
+  }
+
+  // Refuses a request for a taken seat without waiting for the locks, so a rush for one seat does
+  // not fill the queue. Returns null when the full check must decide.
+  async function rejectIfTaken(db, id, request, requestHash) {
+    if (!(await chosenSeatTaken(db, request, now()))) return null;
+    const stops = await loadJourneyStops(
+      db,
+      request.runId,
+      request.fromSequence,
+      request.toSequence,
+    );
+
+    if (holdExpiry(request, stops[0]) <= now()) return null;
+
+    // Only try this booking's lock. If another request has it, the full check waits its turn.
+    const [{ locked }] = await db.$queryRaw`
+      SELECT pg_try_advisory_xact_lock(hashtextextended(${id},0)) AS locked`;
+    if (!locked) return null;
+
+    const known = await db.inventoryHold.findUnique({ where: { bookingId: id } });
+    if (known) return repeatAnswer(known, request, requestHash);
+
+    const rejected = await db.inventoryHold.create({
+      data: {
+        bookingId: id,
+        userId: request.userId,
+        runId: request.runId,
+        requestHash,
+        status: 'REJECTED',
+        snapshot: { reason: 'SELECTED_SEATS_UNAVAILABLE' },
+      },
+    });
+
+    return publicHold(rejected);
   }
 
   // Locks one train run until the transaction ends and returns its latest data.
@@ -184,31 +260,19 @@ function createHoldService({ prisma, holdSeconds = 300, now = () => new Date() }
     const requestHash = createHash('sha256').update(JSON.stringify(request)).digest('hex');
 
     return prisma.$transaction(async (db) => {
+      const quickAnswer = await rejectIfTaken(db, id, request, requestHash);
+      if (quickAnswer) return quickAnswer;
+
       await lockBooking(db, id);
       const known = await db.inventoryHold.findUnique({ where: { bookingId: id } });
-      if (known) {
-        const sameRequest = !known.requestHash || known.requestHash === requestHash;
-        if (known.userId !== request.userId || !sameRequest) {
-          throw fail('Hold request identity conflict', 409);
-        }
-
-        return publicHold(known);
-      }
+      if (known) return repeatAnswer(known, request, requestHash);
 
       const run = await lockRun(db, request.runId);
       if (!run) throw fail('Train run not found', 404);
       const stops = await loadJourneyStops(db, run.id, request.fromSequence, request.toSequence);
       if (await hasPendingUpdate(db, run)) throw fail('Inventory update pending', 503);
 
-      // The hold ends at the earliest of: its time limit, the booking deadline, or departure.
-      const expiresAt = new Date(
-        Math.min(
-          +now() + holdSeconds * 1000,
-          Date.parse(request.deadlineAt),
-          +stops[0].departureAt,
-        ),
-      );
-
+      const expiresAt = holdExpiry(request, stops[0]);
       const expired = await expireOldHolds(db, run.id);
       const canHold = run.status === 'OPEN' && expiresAt > now();
       const seats = canHold ? await findFreeSeats(db, run.id, request) : [];
