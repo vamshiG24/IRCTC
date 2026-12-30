@@ -16,6 +16,7 @@ const { createCatalogStore, catalogLock } = require('../../inventoryservice/serv
 const { createMaterializer } = require('../../inventoryservice/services/materializer');
 const { createAvailability } = require('../../inventoryservice/services/availability');
 const { createHoldService } = require('../../inventoryservice/services/holds');
+const { createRunService } = require('../../inventoryservice/services/runs');
 const { createApp } = require('../../inventoryservice/app');
 const { fixture, event } = require('../../inventoryservice/test/fixtures');
 const { validateEvent } = require('../../inventoryservice/services/catalogValidation');
@@ -41,6 +42,7 @@ describe('exact seat selection with PostgreSQL transactions and segment exclusio
   const materializer = createMaterializer({ prisma: source, logger, now });
   const maps = createAvailability({ prisma: source, now });
   const holds = createHoldService({ prisma: source, now });
+  const runs = createRunService({ prisma: source, now });
   const bookings = createBookings({ prisma, config: settings, now });
 
   const saga = createSaga({
@@ -116,6 +118,17 @@ describe('exact seat selection with PostgreSQL transactions and segment exclusio
     deadlineAt: new Date(clock + 300000).toISOString(),
     ...extra,
   });
+
+  // Waits until PostgreSQL reports that some request is waiting for a lock.
+  async function untilSomeoneWaits() {
+    for (let n = 0; n < 200; n++) {
+      const [{ waiting }] = await source.$queryRaw`
+        SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted`;
+      if (waiting) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error('No request is waiting for a lock');
+  }
 
   const flattened = (map) => map.data.coaches.flatMap((coach) => coach.seats);
 
@@ -366,6 +379,115 @@ describe('exact seat selection with PostgreSQL transactions and segment exclusio
       await source.seatAllocation.count({ where: { runId: g.run.id, status: 'HELD' } }),
       1,
     );
+  });
+  it('books another train while one train is locked, and makes the same train wait', async () => {
+    const busy = await setup();
+    const free = await setup();
+    let sameTrainAnswered = false;
+    let waiting;
+
+    await source.$transaction(
+      async (db) => {
+        await db.$queryRaw`SELECT id FROM train_runs WHERE id=${busy.run.id}::uuid FOR UPDATE`;
+        waiting = holds.create(randomUUID(), holdBody(busy, [busy.sl[0].id])).then((result) => {
+          sameTrainAnswered = true;
+          return result;
+        });
+        await untilSomeoneWaits();
+
+        const id = randomUUID();
+        const body = holdBody(free, [free.sl[0].id]);
+        assert.equal((await holds.create(id, body)).status, 'HELD');
+        assert.equal((await holds.confirm(id, { userId: body.userId })).status, 'CONFIRMED');
+        assert.equal((await holds.release(id, { userId: body.userId })).status, 'RELEASED');
+        assert.equal(sameTrainAnswered, false);
+      },
+      { timeout: 10000 },
+    );
+
+    assert.equal((await waiting).status, 'HELD');
+  });
+  it('does not confirm a hold that expired while the request waited for the train', async () => {
+    const g = await setup();
+    const id = randomUUID();
+    const body = holdBody(g, [g.sl[0].id]);
+    await holds.create(id, body);
+    let confirming;
+
+    await source.$transaction(
+      async (db) => {
+        await db.$queryRaw`SELECT id FROM train_runs WHERE id=${g.run.id}::uuid FOR UPDATE`;
+        confirming = holds.confirm(id, { userId: body.userId });
+        confirming.catch(() => {});
+        await untilSomeoneWaits();
+        await db.seatAllocation.updateMany({
+          where: { bookingId: id },
+          data: { status: 'EXPIRED' },
+        });
+        await db.inventoryHold.update({ where: { bookingId: id }, data: { status: 'EXPIRED' } });
+      },
+      { timeout: 10000 },
+    );
+
+    assert.equal((await confirming).status, 'EXPIRED');
+    assert.equal((await holds.create(randomUUID(), holdBody(g, [g.sl[0].id]))).status, 'HELD');
+  });
+  it('stays correct when bookings, expiry and timetable updates run together', async () => {
+    const trains = [await setup(), await setup(), await setup()];
+
+    // Booking tries again while a timetable update is waiting, so the test does the same.
+    const retry = async (work) => {
+      for (let n = 0; n < 100; n++) {
+        try {
+          const result = await work();
+          if (result.status !== 'RUN_UNAVAILABLE') return result.status;
+        } catch (error) {
+          if (error.statusCode !== 503) throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error('The timetable update never finished');
+    };
+
+    // Each buyer picks from a few seats, so many of them want the same one.
+    const buyer = async (n) => {
+      const g = trains[n % trains.length];
+      const id = randomUUID();
+      const body = holdBody(g, [g.sl[n % Math.min(4, g.sl.length)].id]);
+      if ((await retry(() => holds.create(id, body))) !== 'HELD') return 'REJECTED';
+      const finish = n % 2 ? holds.release : holds.confirm;
+      return retry(() => finish(id, { userId: body.userId }));
+    };
+
+    const updateTimetable = async () => {
+      await catalog.rollWindow();
+      while (await source.inventoryJob.count()) await materializer.run({ limit: 100 });
+    };
+
+    const results = await Promise.all([
+      ...Array.from({ length: 60 }, (_, n) => buyer(n)),
+      ...Array.from({ length: 5 }, () => runs.expire()),
+      updateTimetable(),
+      updateTimetable(),
+    ]);
+    const statuses = results.slice(0, 60);
+    assert.ok(statuses.every((status) => ['REJECTED', 'RELEASED', 'CONFIRMED'].includes(status)));
+
+    for (const { run } of trains) {
+      const booked = await source.seatAllocation.findMany({
+        where: { runId: run.id, status: { in: ['HELD', 'BOOKED'] } },
+      });
+      assert.equal(new Set(booked.map((row) => row.seatId)).size, booked.length);
+
+      // Every change to a run raises its revision by one, so none was lost.
+      const revisions = await source.inventoryOutboxEvent.findMany({
+        where: { runId: run.id },
+        distinct: ['revision'],
+        select: { revision: true },
+      });
+      const latest = await source.trainRun.findUniqueOrThrow({ where: { id: run.id } });
+      assert.equal(revisions.length, latest.revision);
+    }
   });
   it('makes expired holds selectable immediately and safely reallocates them before expiry polling', async () => {
     const g = await setup();

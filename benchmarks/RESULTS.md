@@ -44,6 +44,24 @@ At 1,000 requests, the old code never sold the seat twice, but about a third of 
 
 To repeat it, add `-e CONCURRENCY=1000` after `exec -T` in the command above. Results depend on the computer: running the script on Windows against the same database, `2` of `5` runs still had timeouts.
 
+### Different seats: one lock per train
+
+Recorded on `2026-12-30` with [many-trains.cjs](many-trains.cjs), in the same Docker setup. Here `200` people each want their own free seat, so nobody should be refused.
+
+Before, every hold waited for one lock shared by all trains. Now holds only share that lock, so timetable updates still wait for them, and each hold waits for the lock of its own train.
+
+| Metric (`200` people, `10` trains, `5` runs each) | Before | After |
+| --- | --- | --- |
+| Seats held per second | `45` to `51` | `79` to `93` |
+| Time to answer everyone | `3.9 s` to `4.5 s` | `2.1 s` to `2.5 s` |
+| Timed-out requests | `0` | `0` |
+| Double bookings | `0` | `0` |
+
+- With `10` trains, `400` people at once were all answered (`3` of `3` runs). `500` people were not (`29` timeouts).
+- With one train the speed stays at about `50` seats per second, because people on the same train still take turns.
+- The gain is less than ten times because one Node.js process and `10` database connections do all the work.
+
+
 ---
 
 ## 2. Search Autocomplete Load Benchmark (`k6` + `node:cluster`)

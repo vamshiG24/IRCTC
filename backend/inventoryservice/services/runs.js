@@ -1,5 +1,5 @@
 const { z } = require('zod');
-const { catalogLock } = require('./catalog');
+const { sharedCatalogLock } = require('./catalog');
 const { fail } = require('./availability');
 const { recordAvailability } = require('./outbox');
 const { repeatUntilIdle } = require('../../shared/polling');
@@ -19,7 +19,7 @@ function createRunService({ prisma, now = () => new Date() }) {
     z.uuid().parse(id);
     const body = cancelBody.parse(input);
     return prisma.$transaction(async (db) => {
-      await catalogLock(db);
+      await sharedCatalogLock(db);
 
       const [locked] =
         await db.$queryRaw`SELECT id FROM train_runs WHERE id=${id}::uuid FOR UPDATE`;
@@ -56,7 +56,7 @@ function createRunService({ prisma, now = () => new Date() }) {
 
   // Releases the expired holds of one run. Returns false when no hold has expired.
   async function expireNextRun(db) {
-    await catalogLock(db);
+    await sharedCatalogLock(db);
 
     const due = await db.seatAllocation.findFirst({
       where: { status: 'HELD', expiresAt: { lte: now() } },

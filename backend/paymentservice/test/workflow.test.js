@@ -497,12 +497,14 @@ describe(
       const g = await setup();
       await step(g.id);
       let calls = 0;
+      const warnings = [];
       const testSettings = { ...settings, mode: 'RAZORPAY_TEST' };
 
       const test = createPayments({
         prisma,
         config: testSettings,
         now,
+        logger: { warn: (message, details) => warnings.push(details) },
         provider: {
           order: async () => {
             calls++;
@@ -523,6 +525,10 @@ describe(
       await Promise.all([test.run(), test.run()]);
       assert.equal(calls, 1);
       assert.equal((await pay(g.id)).status, 'RECONCILIATION_REQUIRED');
+      assert.deepEqual(
+        warnings.map((details) => details.reason),
+        ['lost response'],
+      );
       await test.run();
       assert.equal(calls, 1);
       const row = await pay(g.id);

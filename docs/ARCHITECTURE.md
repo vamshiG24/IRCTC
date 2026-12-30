@@ -50,7 +50,7 @@ stateDiagram-v2
 
 | Problem | Solution | Code |
 | --- | --- | --- |
-| Two people choose the same seat | A quick check refuses seats that are already taken, locks make the other requests take turns, and a database rule refuses overlapping bookings | [holds.js](../backend/inventoryservice/services/holds.js) |
+| Two people choose the same seat | A quick check refuses seats that are already taken, a lock per train makes the other requests take turns, and a database rule refuses overlapping bookings | [holds.js](../backend/inventoryservice/services/holds.js) |
 | A booking spans three databases, so one transaction cannot cover it | **Saga:** small saved steps, each with a way to undo it | [saga.js](../backend/bookingservice/services/saga.js) |
 | The service crashes after saving but before sending its event | **Outbox:** save the event in the same transaction and send it afterwards | [publisher.js](../backend/bookingservice/services/publisher.js) |
 | Kafka delivers the same event twice | **Idempotent consumer:** remember event IDs and skip repeats | [events.js](../backend/bookingservice/services/events.js) |
@@ -62,7 +62,7 @@ stateDiagram-v2
 
 ## Known limits
 
-- **One lock for all seat holds.** Requests for a chosen seat that is already taken are refused without waiting. Every other hold takes a lock shared by all trains. It is safe but limits how many bookings can run at once. A lock per train run would scale better.
+- **People booking the same train take turns.** Each train run has its own lock, so different trains do not wait for each other, but one train handles about 50 new holds per second on a laptop. A very busy train would need a waiting queue in front. A timetable update briefly pauses new holds on all trains.
 - **Seat counts in search can be slightly old.** The exact check happens when the seats are held.
 - **One copy of each database, Kafka and Elasticsearch.** That is fine for a demo. Production would need replicas, backups, HTTPS and monitoring.
 - **Payments are for testing only:** a demo payment, or Razorpay Test Mode.

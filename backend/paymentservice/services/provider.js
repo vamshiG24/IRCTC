@@ -33,7 +33,7 @@ function createProvider(config, fetcher = fetch) {
 
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error('Razorpay API unavailable');
+      throw new Error('Razorpay API unavailable: HTTP ' + response.status);
     }
 
     const text = await response.text();

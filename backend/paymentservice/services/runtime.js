@@ -4,7 +4,7 @@ const { startPolling } = require('../../shared/polling');
 
 // Connects the parts of the payment service and starts its background jobs.
 function createRuntime({ prisma, kafka, config, logger }) {
-  const payments = createPayments({ prisma, config });
+  const payments = createPayments({ prisma, config, logger });
   const consumer = createConsumer({ kafka, config, logger, handler: payments });
 
   const producer = kafka.producer({

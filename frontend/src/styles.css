@@ -433,7 +433,7 @@ input::placeholder {
   font-size: 10px;
   white-space: nowrap;
 }
-.account-pill > span {
+.account-pill > .account-avatar {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4113,7 +4113,7 @@ form label > select,
     padding-right: 8px;
     font-size: 9px;
   }
-  .account-pill > span {
+  .account-pill > .account-avatar {
     width: 25px;
     height: 25px;
   }

@@ -1,7 +1,7 @@
 const { z } = require('zod');
 const { Prisma } = require('@prisma/client');
 const { createHash } = require('node:crypto');
-const { catalogLock } = require('./catalog');
+const { sharedCatalogLock } = require('./catalog');
 const { recordAvailability } = require('./outbox');
 const { fail } = require('./availability');
 
@@ -166,9 +166,10 @@ function buildSnapshot(run, request, [boarding, destination], seats) {
 // seats, and a PostgreSQL exclusion constraint refuses overlapping bookings even if code is wrong.
 // A quick check before the locks only makes "already taken" answers fast. It never gives a seat.
 function createHoldService({ prisma, holdSeconds = 300, now = () => new Date() }) {
-  // Makes requests take turns: first against catalogue updates, then for the same booking.
+  // Waits for timetable updates, then for other requests about the same booking. Bookings on
+  // different trains do not wait for each other here; lockRun makes one train take turns.
   async function lockBooking(db, bookingId) {
-    await catalogLock(db);
+    await sharedCatalogLock(db);
     await db.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${bookingId},0))`;
   }
 
@@ -315,10 +316,15 @@ function createHoldService({ prisma, holdSeconds = 300, now = () => new Date() }
   // Locks a booking's hold and its run after checking the owner. The hold is null if missing.
   async function lockOwnedHold(db, id, userId) {
     await lockBooking(db, id);
+    const found = await db.inventoryHold.findUnique({ where: { bookingId: id } });
+    if (!found) return { hold: null, run: null };
+    if (found.userId !== userId) throw fail('Hold owner conflict', 409);
+    if (!found.runId) return { hold: found, run: null };
+
+    // Read the hold again: it may have expired while this request waited for the run.
+    const run = await lockRun(db, found.runId);
     const hold = await db.inventoryHold.findUnique({ where: { bookingId: id } });
-    if (!hold) return { hold: null, run: null };
-    if (hold.userId !== userId) throw fail('Hold owner conflict', 409);
-    return { hold, run: hold.runId ? await lockRun(db, hold.runId) : null };
+    return { hold, run };
   }
 
   // Turns a hold into a booking after payment. Repeating it is safe.

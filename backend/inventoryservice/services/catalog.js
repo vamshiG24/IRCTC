@@ -5,10 +5,17 @@ const { CatalogError } = require('./catalogValidation');
 
 const PAGE_SIZE = 25;
 
-// Lets one catalogue or run change happen at a time, across all copies of this service.
-// PostgreSQL releases the lock by itself when the transaction ends.
+// Lets one timetable change happen at a time, across all copies of this service. It also waits
+// for seat changes to finish. PostgreSQL releases the lock when the transaction ends.
 async function catalogLock(db) {
   await db.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtext('inventory:catalog'))`;
+}
+
+// Taken by work on one train run, such as holding seats. Many can share this lock at once, so
+// different trains do not wait for each other, but a timetable change still waits for them all.
+// It does not protect the run itself: also lock its train_runs row before changing it.
+async function sharedCatalogLock(db) {
+  await db.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock_shared(hashtext('inventory:catalog'))`;
 }
 
 // Finds the row for one station, train or schedule.
@@ -187,7 +194,7 @@ function createCatalogStore({ prisma, config, now = () => new Date() }) {
   }
 
   // Runs every hour so that new dates open for booking as days pass. Each schedule gets its
-  // own short transaction, which keeps the shared lock free for others.
+  // own short transaction, which lets waiting seat holds go in between.
   async function rollWindow() {
     let cursor;
     let rows;
@@ -222,4 +229,4 @@ function createCatalogStore({ prisma, config, now = () => new Date() }) {
   return { apply, rollWindow, initialized, queueSchedule };
 }
 
-module.exports = { createCatalogStore, catalogLock, key };
+module.exports = { createCatalogStore, catalogLock, sharedCatalogLock, key };

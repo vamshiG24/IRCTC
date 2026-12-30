@@ -49,6 +49,7 @@ function createPayments({
   config,
   provider = createProvider(config),
   now = () => new Date(),
+  logger = { warn() {} },
 }) {
   // Returns a time the given number of milliseconds from now.
   const after = (milliseconds) => new Date(+now() + milliseconds);
@@ -500,7 +501,13 @@ function createPayments({
         where: { attemptId: row.attemptId, status: 'CREATING' },
         data: { orderId: order.id, status: 'READY', nextAttemptAt: now() },
       });
-    } catch {
+    } catch (error) {
+      // Our own messages and network codes only, so no key or customer detail reaches the log.
+      logger.warn('Razorpay order was not confirmed', {
+        attemptId: row.attemptId,
+        reason: error.message,
+        code: error.cause?.code,
+      });
       await requireReconciliation({ attemptId: row.attemptId });
     }
   }
