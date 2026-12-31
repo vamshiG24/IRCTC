@@ -11,7 +11,7 @@ Railway reservation project using JavaScript and Node.js for the backend: search
 flowchart TB
     Browser["Browser<br/>React + Vite"]
     Nginx["Nginx (:5173)<br/>website files, /api proxy"]
-    Gateway["API Gateway (:3000)<br/>rate limits, login check, circuit breakers"]
+    Gateway["API Gateway (:3000)<br/>rate limits, login check,<br/>circuit breakers"]
     Browser -->|HTTP| Nginx -->|/api| Gateway
 
     User["User<br/>(:3001)"]
@@ -31,23 +31,11 @@ flowchart TB
     Gateway ~~~ Notification
 
     Redis[("Redis<br/>sessions, OTP,<br/>rate limits, cache")]
-    UserDB[("PostgreSQL<br/>users")]
-    AdminDB[("PostgreSQL<br/>admin")]
-    SearchDB[("PostgreSQL<br/>search")]
-    InventoryDB[("PostgreSQL<br/>inventory")]
-    BookingDB[("PostgreSQL<br/>booking")]
-    PaymentDB[("PostgreSQL<br/>payments")]
-    NotificationDB[("PostgreSQL<br/>notifications")]
+    Postgres[("PostgreSQL<br/>7 databases,<br/>one per service")]
 
-    Gateway ---> Redis
+    Gateway --> Redis
     User --> Redis
-    User --> UserDB
-    Admin --> AdminDB
-    Search --> SearchDB
-    Inventory --> InventoryDB
-    Booking --> BookingDB
-    Payment --> PaymentDB
-    Notification --> NotificationDB
+    User & Admin & Search & Inventory & Booking & Payment & Notification --> Postgres
 
     Google["Google<br/>Sign-In"]
     Elastic[("Elasticsearch<br/>4 indexes")]
@@ -55,18 +43,18 @@ flowchart TB
     Razorpay["Razorpay<br/>Test Mode"]
     Gmail["Gmail<br/>SMTP"]
 
-    User ---> Google
-    Search ---> Elastic
-    Payment ---> Razorpay
-    Notification ---> Gmail
+    User --> Google
+    Search --> Elastic
+    Payment --> Razorpay
+    Notification --> Gmail
 
-    User --->|sends| Kafka
-    Admin --->|sends| Kafka
-    Search ----|reads| Kafka
-    Inventory <--->|both| Kafka
-    Booking <--->|both| Kafka
-    Payment <--->|both| Kafka
-    Notification ----|reads| Kafka
+    User -->|sends| Kafka
+    Admin -->|sends| Kafka
+    Search ---|reads| Kafka
+    Inventory <-->|both| Kafka
+    Booking <-->|both| Kafka
+    Payment <-->|both| Kafka
+    Notification ---|reads| Kafka
 
     classDef edge fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
     classDef service fill:#1f2937,stroke:#9ca3af,color:#ffffff
@@ -76,7 +64,7 @@ flowchart TB
     class Browser,Nginx,Gateway edge
     class User,Admin,Search,Inventory,Booking,Payment,Notification service
     class Kafka kafka
-    class Redis,Elastic,UserDB,AdminDB,SearchDB,InventoryDB,BookingDB,PaymentDB,NotificationDB store
+    class Redis,Elastic,Postgres store
     class Google,Razorpay,Gmail outside
 ```
 
