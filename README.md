@@ -4,9 +4,85 @@
 
 Railway reservation project using JavaScript and Node.js for the backend: search trains, choose seats, pay with a test payment, and get a demo ticket.
 
-![System architecture: one gateway, seven services, one database per service](docs/architecture.svg)
+## Architecture overview
 
-- [Architecture](docs/ARCHITECTURE.md): what each service does, the booking flow, and why it is built this way.
+```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 18, "rankSpacing": 55}}}%%
+flowchart TB
+    Browser["Browser<br/>React + Vite"]
+    Nginx["Nginx (:5173)<br/>website files, /api proxy"]
+    Gateway["API Gateway (:3000)<br/>rate limits, login check, circuit breakers"]
+    Browser -->|HTTP| Nginx -->|/api| Gateway
+
+    User["User<br/>(:3001)"]
+    Admin["Admin<br/>(:3003)"]
+    Search["Search<br/>(:3004)"]
+    Inventory["Inventory<br/>(:3005)"]
+    Booking["Booking<br/>(:3006)"]
+    Payment["Payment<br/>(:3007)"]
+    Notification["Notification<br/>(:3002)"]
+
+    Gateway -->|/auth, /users| User
+    Gateway -->|/admin| Admin
+    Gateway -->|/search| Search
+    Gateway -->|/inventory| Inventory
+    Gateway -->|/bookings| Booking
+    Gateway -->|/payments| Payment
+    Gateway ~~~ Notification
+
+    Redis[("Redis<br/>sessions, OTP,<br/>rate limits, cache")]
+    UserDB[("PostgreSQL<br/>users")]
+    AdminDB[("PostgreSQL<br/>admin")]
+    SearchDB[("PostgreSQL<br/>search")]
+    InventoryDB[("PostgreSQL<br/>inventory")]
+    BookingDB[("PostgreSQL<br/>booking")]
+    PaymentDB[("PostgreSQL<br/>payments")]
+    NotificationDB[("PostgreSQL<br/>notifications")]
+
+    Gateway ---> Redis
+    User --> Redis
+    User --> UserDB
+    Admin --> AdminDB
+    Search --> SearchDB
+    Inventory --> InventoryDB
+    Booking --> BookingDB
+    Payment --> PaymentDB
+    Notification --> NotificationDB
+
+    Google["Google<br/>Sign-In"]
+    Elastic[("Elasticsearch<br/>4 indexes")]
+    Kafka{{"Apache Kafka<br/>5 topics + 6 dead-letter topics"}}
+    Razorpay["Razorpay<br/>Test Mode"]
+    Gmail["Gmail<br/>SMTP"]
+
+    User ---> Google
+    Search ---> Elastic
+    Payment ---> Razorpay
+    Notification ---> Gmail
+
+    User --->|sends| Kafka
+    Admin --->|sends| Kafka
+    Search ----|reads| Kafka
+    Inventory <--->|both| Kafka
+    Booking <--->|both| Kafka
+    Payment <--->|both| Kafka
+    Notification ----|reads| Kafka
+
+    classDef edge fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
+    classDef service fill:#1f2937,stroke:#9ca3af,color:#ffffff
+    classDef kafka fill:#b45309,stroke:#fcd34d,color:#ffffff
+    classDef store fill:#166534,stroke:#86efac,color:#ffffff
+    classDef outside fill:#6b21a8,stroke:#d8b4fe,color:#ffffff
+    class Browser,Nginx,Gateway edge
+    class User,Admin,Search,Inventory,Booking,Payment,Notification service
+    class Kafka kafka
+    class Redis,Elastic,UserDB,AdminDB,SearchDB,InventoryDB,BookingDB,PaymentDB,NotificationDB store
+    class Google,Razorpay,Gmail outside
+```
+
+On the Kafka lines, "sends" means the service publishes events, "reads" means it receives them, and "both" means it does both. Services also make a few [direct calls](docs/ARCHITECTURE.md#direct-calls-between-services) to each other.
+
+More diagrams in [Architecture](docs/ARCHITECTURE.md): [Kafka topics](docs/ARCHITECTURE.md#kafka-who-sends-what-to-whom), [Redis keys](docs/ARCHITECTURE.md#redis-what-is-stored), [calls between services](docs/ARCHITECTURE.md#direct-calls-between-services), [a request through the gateway](docs/ARCHITECTURE.md#a-request-through-the-gateway), [booking step by step](docs/ARCHITECTURE.md#booking-a-ticket) and [search](docs/ARCHITECTURE.md#how-search-stays-up-to-date).
 
 Optional [multicore Gateway and Search HTTP workers](CLUSTERING.md) use Node.js cluster with a single Search background runtime. The default remains single-process for benchmark comparisons.
 
@@ -337,7 +413,7 @@ sequenceDiagram
   Kafka->>Notifications: OTP event
   Notifications->>Gmail: Send OTP email
   Client->>Users: Signup with OTP / Google credential
-  Users->>DB: Verify identity; create user and welcome outbox row atomically
+  Users->>DB: Verify identity, then create user and welcome outbox row atomically
   Users-->>Client: Account created
   Users->>Kafka: Background outbox publisher sends welcome event
   Kafka->>Notifications: Welcome event
